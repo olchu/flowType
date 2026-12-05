@@ -22,7 +22,8 @@ nonisolated final class SpectrumAnalyzer: @unchecked Sendable {
     private static let tiltPerBand: Float = 5
 
     private static let log2Size = 10
-    private static let size = 1 << log2Size
+    /// Samples one spectrum is taken over.
+    static let size = 1 << log2Size
 
     private let fft: vDSP.FFT<DSPSplitComplex>
     private let window: [Float]

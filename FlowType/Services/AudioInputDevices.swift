@@ -10,7 +10,7 @@ struct AudioInputDevice: Identifiable, Equatable {
 }
 
 enum AudioInputDevices {
-    private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
+    nonisolated private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
     private static var devicesAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDevices,
         mScope: kAudioObjectPropertyScopeGlobal,
@@ -40,6 +40,24 @@ enum AudioInputDevices {
                 return AudioInputDevice(id: id, uid: uid, name: name)
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The system's microphone, if there is one.
+    nonisolated static func defaultInputID() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard
+            AudioObjectGetPropertyData(systemObject, &address, 0, nil, &size, &id) == noErr,
+            id != kAudioObjectUnknown
+        else {
+            return nil
+        }
+        return id
     }
 
     /// Calls `handler` on the main thread whenever a device is connected or

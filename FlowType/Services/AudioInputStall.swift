@@ -10,8 +10,9 @@ nonisolated enum AudioInputStall {
     /// Posted on the main thread when a call is given up on.
     static let notification = Notification.Name("AudioInputStall")
 
-    /// A healthy microphone opens in well under a tenth of this.
-    private static let timeout: DispatchTimeInterval = .seconds(2)
+    /// A wired microphone opens in a fraction of a second; a Bluetooth
+    /// headset switching to its microphone can take three.
+    private static let timeout: DispatchTimeInterval = .seconds(6)
 
     struct Error: LocalizedError {
         var errorDescription: String? {

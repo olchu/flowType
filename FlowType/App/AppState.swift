@@ -1065,19 +1065,43 @@ final class AppState: ObservableObject {
         textInserter.restoreClipboard()
         UserDefaults.standard.set(true, forKey: Self.restartedAfterAudioStallKey)
 
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        configuration.activates = false
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
-            Task { @MainActor [weak self] in
-                guard error == nil else {
-                    UserDefaults.standard.removeObject(forKey: Self.restartedAfterAudioStallKey)
-                    self?.lastErrorMessage = "macOS stopped answering for the microphone. Quit and reopen Flow Type to bring it back."
-                    return
-                }
-                NSApp.terminate(nil)
-            }
+        // A copy opened while this one still runs gets a Dock icon of its
+        // own and keeps it after this one quits, so the shell waits for this
+        // process to exit before opening the app again. If quitting hangs on
+        // the stuck microphone, it kills this process after 10 seconds. An
+        // app run from the disk image or Downloads lives on a mount that may
+        // be gone by then, so it is opened by its bundle ID instead.
+        let relauncher = Process()
+        relauncher.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relauncher.arguments = [
+            "-c",
+            """
+            i=0
+            while kill -0 "$1" 2>/dev/null; do
+                i=$((i + 1))
+                if [ "$i" -gt 100 ]; then
+                    kill -9 "$1" 2>/dev/null
+                    sleep 0.5
+                    break
+                fi
+                sleep 0.1
+            done
+            [ -d "$2" ] && exec /usr/bin/open -g "$2"
+            exec /usr/bin/open -g -b "$3"
+            """,
+            "sh",
+            String(ProcessInfo.processInfo.processIdentifier),
+            Bundle.main.bundleURL.path,
+            Bundle.main.bundleIdentifier ?? "",
+        ]
+        do {
+            try relauncher.run()
+        } catch {
+            UserDefaults.standard.removeObject(forKey: Self.restartedAfterAudioStallKey)
+            lastErrorMessage = "macOS stopped answering for the microphone. Quit and reopen Flow Type to bring it back."
+            return
         }
+        NSApp.terminate(nil)
     }
 
     private func showError(_ error: Error) {
