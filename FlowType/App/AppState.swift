@@ -87,8 +87,11 @@ final class AppState: ObservableObject {
     @Published private(set) var isHotkeyRunning = false
     /// While the user drags the indicator to where it should appear.
     @Published private(set) var isPositioningIndicator = false
-    /// False when another app already holds ⌃⌥V.
-    @Published private(set) var isPasteLastHotKeyAvailable = false
+    /// Without the ones another app already holds.
+    @Published private(set) var availableHotKeys: Set<GlobalHotKey> = []
+    /// ⌃⌥H asking to show or hide the history, which only a view can do; see
+    /// WindowRouter.
+    let historyRequests = PassthroughSubject<Void, Never>()
     @Published private(set) var hotkeyStatusMessage = "Waiting for Accessibility permission."
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var microphonePermission: PermissionStatus = .unknown
@@ -812,6 +815,7 @@ final class AppState: ObservableObject {
     func restartHotkey() {
         refreshPermissions()
         hotkeyService.stop()
+        availableHotKeys = []
         configureHotkey()
     }
 
@@ -911,8 +915,11 @@ final class AppState: ObservableObject {
             self?.cancelDictation()
         }
 
-        hotkeyService.onPasteLast = { [weak self] in
-            self?.pasteLastTranscript()
+        hotkeyService.onHotKey = { [weak self] key in
+            switch key {
+            case .pasteLast: self?.pasteLastTranscript()
+            case .history: self?.historyRequests.send()
+            }
         }
 
         hotkeyService.onUserInput = { [weak self] in
@@ -928,7 +935,7 @@ final class AppState: ObservableObject {
         do {
             try hotkeyService.start()
             isHotkeyRunning = true
-            isPasteLastHotKeyAvailable = hotkeyService.isPasteLastHotKeyRegistered
+            availableHotKeys = hotkeyService.registeredHotKeys
             hotkeyStatusMessage = "Running"
         } catch {
             isHotkeyRunning = false
@@ -975,6 +982,11 @@ final class AppState: ObservableObject {
             return
         }
         pasteAgain(transcript, into: NSWorkspace.shared.frontmostApplication)
+    }
+
+    /// Back to the app that was in front before Flow Type's own windows.
+    func returnToLastApplication() {
+        lastActiveApplication?.activate()
     }
 
     /// Into the app that was in front before the history window.

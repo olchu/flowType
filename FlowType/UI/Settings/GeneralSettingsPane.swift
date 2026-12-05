@@ -43,12 +43,14 @@ struct GeneralSettingsPane: View {
                     }
                 }
 
-                SettingsRow("Paste last dictation") {
-                    if appState.isHotkeyRunning && !appState.isPasteLastHotKeyAvailable {
-                        Text("⌃⌥V is taken by another app")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        KeyCap(label: "⌃⌥V")
+                ForEach(GlobalHotKey.allCases, id: \.self) { key in
+                    SettingsRow(key.title) {
+                        if appState.isHotkeyRunning && !appState.availableHotKeys.contains(key) {
+                            Text("\(key.label) is taken by another app")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            KeyCap(label: key.label)
+                        }
                     }
                 }
 
@@ -113,7 +115,7 @@ struct GeneralSettingsPane: View {
                         }
 
                         Button("Open History") {
-                            openWindow(id: "history")
+                            openWindow(id: WindowID.history)
                         }
                         .buttonStyle(.settingsProminent)
                     }
@@ -165,5 +167,14 @@ struct GeneralSettingsPane: View {
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.8"
+    }
+}
+
+private extension GlobalHotKey {
+    var title: String {
+        switch self {
+        case .pasteLast: "Paste last dictation"
+        case .history: "Show history"
+        }
     }
 }

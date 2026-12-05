@@ -27,6 +27,28 @@ private extension DictationKey {
     }
 }
 
+/// The ⌃⌥ shortcuts that work from any app.
+enum GlobalHotKey: UInt32, CaseIterable {
+    /// Pastes the last dictation again.
+    case pasteLast = 1
+    /// Shows or hides the history.
+    case history = 2
+
+    var label: String {
+        switch self {
+        case .pasteLast: "⌃⌥V"
+        case .history: "⌃⌥H"
+        }
+    }
+
+    fileprivate var keyCode: Int {
+        switch self {
+        case .pasteLast: kVK_ANSI_V
+        case .history: kVK_ANSI_H
+        }
+    }
+}
+
 @MainActor
 final class HotkeyService {
     enum HotkeyError: LocalizedError {
@@ -70,14 +92,14 @@ final class HotkeyService {
     var onKeyDown: ((TimeInterval) -> Void)?
     var onKeyUp: ((TimeInterval) -> Void)?
     var onEscape: (() -> Void)?
-    /// ⌃⌥V, for pasting the last dictation again.
-    var onPasteLast: (() -> Void)?
+    var onHotKey: ((GlobalHotKey) -> Void)?
     /// A key or a mouse button the user pressed, not one Flow Type posted:
     /// the cursor may have moved away from the last dictation.
     var onUserInput: (() -> Void)?
 
-    var isPasteLastHotKeyRegistered: Bool {
-        pasteLastHotKey != nil
+    /// Without the ones another app already holds.
+    var registeredHotKeys: Set<GlobalHotKey> {
+        Set(hotKeys.keys)
     }
 
     /// While true, Escape is taken away from the frontmost app and reported
@@ -101,9 +123,9 @@ final class HotkeyService {
     /// itself, and answering that by switching it off again would loop.
     private var isEscapeTapEnabled = false
     private var isPressed = false
-    /// A Carbon hotkey: it takes ⌃⌥V away from every app without an event
-    /// tap, so it costs nothing until pressed.
-    private var pasteLastHotKey: EventHotKeyRef?
+    /// Carbon hotkeys: they take their keys away from every app without an
+    /// event tap, so they cost nothing until pressed.
+    private var hotKeys: [GlobalHotKey: EventHotKeyRef] = [:]
     private var hotKeyHandler: EventHandlerRef?
     /// From a swallowed Escape press until its release, so the auto-repeats
     /// and the release don't reach the app either.
@@ -130,18 +152,18 @@ final class HotkeyService {
         keyTap.setEnabled(true)
         self.keyTap = keyTap
         updateEscapeTap()
-        registerPasteLastHotKey()
+        registerHotKeys()
     }
 
     func stop() {
         keyTap?.remove()
         escapeTap?.remove()
-        pasteLastHotKey.map { _ = UnregisterEventHotKey($0) }
+        hotKeys.values.forEach { _ = UnregisterEventHotKey($0) }
         hotKeyHandler.map { _ = RemoveEventHandler($0) }
 
         keyTap = nil
         escapeTap = nil
-        pasteLastHotKey = nil
+        hotKeys = [:]
         hotKeyHandler = nil
         isEscapeTapEnabled = false
         isPressed = false
@@ -149,23 +171,30 @@ final class HotkeyService {
         onKeyDown = nil
         onKeyUp = nil
         onEscape = nil
-        onPasteLast = nil
+        onHotKey = nil
         onUserInput = nil
     }
 
-    /// Without it the rest of the hotkeys still work, so a failure here, for
-    /// example when another app holds ⌃⌥V, only leaves `pasteLastHotKey`
-    /// unset. It is the only Carbon hotkey, so every press the handler gets
-    /// is ⌃⌥V.
-    private func registerPasteLastHotKey() {
+    /// Without them the rest of the hotkeys still work, so a key another
+    /// app already holds is just left out.
+    private func registerHotKeys() {
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userInfo in
-                if let service = HotkeyService.service(from: userInfo) {
-                    Task { @MainActor in
-                        service.onPasteLast?()
-                    }
+            { _, event, userInfo in
+                var hotKeyID = EventHotKeyID()
+                guard
+                    let event,
+                    GetEventParameter(
+                        event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                        nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID
+                    ) == noErr,
+                    let service = HotkeyService.service(from: userInfo)
+                else {
+                    return noErr
+                }
+                Task { @MainActor in
+                    GlobalHotKey(rawValue: hotKeyID.id).map { service.onHotKey?($0) }
                 }
                 return noErr
             },
@@ -173,12 +202,15 @@ final class HotkeyService {
             Unmanaged.passUnretained(self).toOpaque(),
             &hotKeyHandler
         )
-        let status = RegisterEventHotKey(
-            UInt32(kVK_ANSI_V), UInt32(controlKey | optionKey), EventHotKeyID(),
-            GetApplicationEventTarget(), 0, &pasteLastHotKey
-        )
-        if status != noErr {
-            pasteLastHotKey = nil
+        for key in GlobalHotKey.allCases {
+            var hotKey: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                UInt32(key.keyCode), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0, id: key.rawValue),
+                GetApplicationEventTarget(), 0, &hotKey
+            )
+            if status == noErr, let hotKey {
+                hotKeys[key] = hotKey
+            }
         }
     }
 

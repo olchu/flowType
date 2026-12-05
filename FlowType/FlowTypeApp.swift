@@ -19,11 +19,11 @@ struct FlowTypeApp: App {
         } label: {
             Image("statusbar")
                 .accessibilityLabel("Flow Type")
-                .background(SettingsOnLaunch())
+                .background(WindowRouter(appState: appState))
         }
         .menuBarExtraStyle(.menu)
 
-        Window("Flow Type Settings", id: "settings") {
+        Window("Flow Type Settings", id: WindowID.settings) {
             SettingsView()
                 .environmentObject(appState)
         }
@@ -33,13 +33,13 @@ struct FlowTypeApp: App {
         .defaultSize(width: 820, height: 620)
         .windowResizability(.contentMinSize)
 
-        Window("History", id: "history") {
+        Window("History", id: WindowID.history) {
             HistoryView(history: appState.history)
                 .environmentObject(appState)
         }
         .defaultSize(width: 560, height: 520)
 
-        Window("Wave Tuner", id: "wave-tuner") {
+        Window("Wave Tuner", id: WindowID.waveTuner) {
             WaveTunerView()
                 .environmentObject(appState)
         }
@@ -48,23 +48,65 @@ struct FlowTypeApp: App {
     }
 }
 
-/// Opens the settings window at launch for `--open-settings`. It sits in
-/// the menu bar label, the one view drawn at launch: opening a window needs
-/// SwiftUI's `openWindow`, and on macOS 14 no scene can open itself.
-private struct SettingsOnLaunch: View {
+/// The scene IDs of the app's windows.
+enum WindowID {
+    static let settings = "settings"
+    static let history = "history"
+    static let waveTuner = "wave-tuner"
+}
+
+extension OpenWindowAction {
+    /// Opens the window in front of the app in use.
+    func inFront(id: String) {
+        self(id: id)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Opens and closes windows for code outside views: the settings at launch
+/// for `--open-settings`, and the history for ⌃⌥H. It sits in the menu bar
+/// label, the one view drawn at launch: that takes SwiftUI's `openWindow`,
+/// and on macOS 14 no scene can open itself.
+private struct WindowRouter: View {
     /// The label can appear again, after a display change for one; the
-    /// window opens only the first time.
-    private static var hasOpened = false
+    /// settings open only the first time.
+    private static var hasOpenedSettings = false
+    let appState: AppState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         Color.clear
             .task {
-                guard LaunchArguments.opensSettings, !Self.hasOpened else { return }
-                Self.hasOpened = true
-                openWindow(id: "settings")
-                NSApplication.shared.activate(ignoringOtherApps: true)
+                guard LaunchArguments.opensSettings, !Self.hasOpenedSettings else { return }
+                Self.hasOpenedSettings = true
+                openWindow.inFront(id: WindowID.settings)
             }
+            .onReceive(appState.historyRequests) {
+                toggleHistory()
+            }
+    }
+
+    /// Shows the history in front of everything, or closes it and goes back
+    /// to the app the user was in if it is already in front.
+    private func toggleHistory() {
+        // The confirmation for clearing it is a sheet with a window of its own.
+        guard NSApp.isActive,
+              let keyWindow = NSApp.keyWindow.map({ $0.sheetParent ?? $0 }),
+              let identifier = keyWindow.identifier?.rawValue,
+              // SwiftUI names a scene's windows "<id>-AppWindow-<n>".
+              identifier == WindowID.history || identifier.hasPrefix(WindowID.history + "-")
+        else {
+            openWindow.inFront(id: WindowID.history)
+            return
+        }
+
+        // Settings left open stay in front instead.
+        let isOnlyWindow = !NSApp.windows.contains { $0 !== keyWindow && $0.isVisible && $0.canBecomeMain }
+        dismissWindow(id: WindowID.history)
+        if isOnlyWindow {
+            appState.returnToLastApplication()
+        }
     }
 }
 

@@ -41,15 +41,15 @@ struct MenuBarView: View {
             Divider()
 
             Button {
-                openWindow(id: "history")
-                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow.inFront(id: WindowID.history)
             } label: {
                 Label("History...", systemImage: "clock")
             }
+            // Only a hint: the menu takes no keys while it is closed.
+            .keyboardShortcut(appState.availableHotKeys.contains(.history) ? KeyboardShortcut("h", modifiers: [.control, .option]) : nil)
 
             Button {
-                openWindow(id: "settings")
-                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow.inFront(id: WindowID.settings)
             } label: {
                 Label("Settings...", systemImage: "gearshape")
             }

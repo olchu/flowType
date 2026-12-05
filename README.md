@@ -137,7 +137,7 @@ The indicator doesn't mistake the start cue for your voice. With sounds off, the
 
 ### History
 
-FlowType keeps the last 100 dictations from the past week. *History…* in the menu opens them with a search field; a click pastes one into the app in front. The history is stored on disk encrypted with AES-GCM, with the key in the Keychain, and can be cleared or switched off in *Settings → General*. Audio is never saved.
+FlowType keeps the last 100 dictations from the past week. *History…* in the menu, or `⌃⌥H` from any app, opens them with a search field, and `⌃⌥H` again closes them; a click pastes one into the app in front. The history is stored on disk encrypted with AES-GCM, with the key in the Keychain, and can be cleared or switched off in *Settings → General*. Audio is never saved.
 
 ### Menu and settings
 

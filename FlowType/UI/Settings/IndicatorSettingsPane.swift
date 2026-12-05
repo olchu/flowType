@@ -45,8 +45,7 @@ struct IndicatorSettingsPane: View {
                     if showsTuner && appState.settings.indicatorStyle == .waves {
                         SettingsRow("Glow and layers") {
                             Button("Fine-tune…") {
-                                openWindow(id: "wave-tuner")
-                                NSApplication.shared.activate(ignoringOtherApps: true)
+                                openWindow.inFront(id: WindowID.waveTuner)
                             }
                         }
                     }
