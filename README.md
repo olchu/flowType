@@ -117,13 +117,13 @@ Parallels Desktop gets its own handling, because it syncs the clipboard with the
   <img src="Docs/images/indicators.webp" alt="Waves, Dots, Particles and Aurora playing a dictation, and the Bars pill" width="100%">
 </p>
 
+Aurora, the default, is a glass bubble with coloured smoke turning inside it: orange, violet and blue, each winding round its own axis and lit from the upper left. Your voice lights the smoke up, brighter, hotter and a little thicker the louder you speak, stirs it faster and swells the bubble, which pulses and wobbles like jelly while you talk. While the text is processed it thinks: it shrinks, breathes evenly and whirls in its palette's thinking colours. There are four palettes: Nebula, Ocean, Ember and Borealis. It appears out of smoke gathering into a small clot that swells into the bubble, and at the end the bubble bursts and the smoke tears apart and dissolves, differently every time. It's drawn by a small Metal renderer, which keeps its memory use to a few megabytes.
+
 Waves is a set of glowing waves that open out of an orb and react to your voice. While the text is being processed, a pulse of light travels along them, and they flash when it's pasted. They come in five colours: blue, red, yellow, green and violet. The waves are drawn with Core Animation instead of SwiftUI's Metal renderer, which keeps their GPU memory use close to zero.
 
 Bars is a compact pill with level bars. It shows a pulsing ellipsis while transcribing and a checkmark after pasting.
 
 Dots is a field of glowing dots in columns, mirrored around a centre row like a spectrum. The columns bounce with your voice and turn white towards the middle, a bump of light sweeps across them while the text is processed, and they flash and fold in when it's pasted. It uses the same five colours as Waves.
-
-Aurora is a glass bubble with coloured smoke turning inside it: orange, violet and blue, each winding round its own axis and lit from the upper left. Your voice lights the smoke up, brighter, hotter and a little thicker the louder you speak, stirs it faster and swells the bubble, which pulses and wobbles like jelly while you talk. While the text is processed it thinks: it shrinks, breathes evenly and whirls in its palette's thinking colours. There are four palettes: Nebula, Ocean, Ember and Borealis. It appears out of smoke gathering into a small clot that swells into the bubble, and at the end the bubble bursts and the smoke tears apart and dissolves, differently every time. It's drawn by a small Metal renderer, which keeps its memory use to a few megabytes.
 
 Particles is a field of glowing dots seen in perspective, swelling slowly like a small landscape, with a mountain for each frequency band of your voice: the lows on the left, the highs on the right, so a vowel and an "s" raise different peaks. Its colour runs from violet and pink through blue and cyan to nearly white, the peaks turn pale, and fine dust drifts over it. Like the waves, it gathers out of the middle and folds back into it. It's drawn with Metal too, and the spectrum comes from an FFT of the microphone in Accelerate.
 
@@ -153,7 +153,7 @@ The menu shows the current status and model loading progress, switches the indic
 - Transcription: language, streaming mode and text cleanup, including the provider, key and model of an external LLM.
 - Text Rules: fitting the text around the cursor, the full stop at the end, filler words, numbers as digits, spoken punctuation, the dictionary and the undo command.
 - Snippets: phrases that stand for longer text, such as your email or address.
-- Indicator: style (Bars, Waves, Dots, Aurora or Particles), colour or palette, position and sensitivity, with a live preview. *Choose…* under Position shows the indicator so you can drag it anywhere on any screen; it appears there from then on.
+- Indicator: style (Aurora, Bars, Waves, Dots or Particles), colour or palette, position and sensitivity, with a live preview. *Choose…* under Position shows the indicator so you can drag it anywhere on any screen; it appears there from then on.
 - Sounds: on/off, volume and cue previews.
 
 On first launch, an onboarding window offers to download the selected model.

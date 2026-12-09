@@ -162,11 +162,13 @@ nonisolated struct ExternalLLMSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// The floating indicator's look. Aurora is the default and comes first in
+/// the pickers.
 enum IndicatorStyle: String, Codable, CaseIterable, Identifiable {
+    case aurora = "Aurora"
     case bars = "Bars"
     case waves = "Waves"
     case dots = "Dots"
-    case aurora = "Aurora"
     case particles = "Particles"
 
     var id: Self { self }
@@ -198,7 +200,7 @@ enum AuroraPalette: String, Codable, CaseIterable, Identifiable {
 /// What the floating indicator looks like: its style, and the colours of
 /// the styles that have them.
 struct IndicatorAppearance: Equatable {
-    var style: IndicatorStyle = .bars
+    var style: IndicatorStyle = .aurora
     var waveColor: WaveColor = .blue
     var auroraPalette: AuroraPalette = .nebula
 }
@@ -246,7 +248,7 @@ struct AppSettings: Codable, Equatable {
     /// when it comes back.
     var microphoneUID: String?
     var microphoneSensitivity = 0.5
-    var indicatorStyle: IndicatorStyle = .bars
+    var indicatorStyle: IndicatorStyle = .aurora
     var waveColor: WaveColor = .blue
     var auroraPalette: AuroraPalette = .nebula
     /// The indicator's centre where the user placed it, in global screen
