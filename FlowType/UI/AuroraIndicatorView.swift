@@ -66,7 +66,7 @@ private let sharedRenderer: AuroraRenderer? = {
 }()
 
 final class AuroraLayerView: MetalIndicatorLayerView {
-    private static let sphereRadius: CGFloat = 22
+    static let sphereRadius: CGFloat = 22
 
     /// Voice level with a quick attack and a slow release, so words show at
     /// once and pauses calm down gradually.

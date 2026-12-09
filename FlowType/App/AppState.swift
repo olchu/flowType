@@ -144,6 +144,24 @@ final class AppState: ObservableObject {
     private var needsRestart = false
     private var pendingRestart: Task<Void, Never>?
     private var streamingTranscriptionTask: Task<Void, Never>?
+    /// Decodes the last seconds over and over for the live words, for the
+    /// models that don't stream.
+    private var livePreviewTask: Task<Void, Never>?
+    /// A preview decode covers at most this much of the end of the
+    /// recording, so it takes the same time however long the dictation runs.
+    private static let livePreviewWindow: TimeInterval = 8
+    /// Pause between two preview decodes; one never starts before the last
+    /// has finished. GigaAM decodes its whole 25 s window however short the
+    /// audio, so it previews half as often.
+    private static func livePreviewInterval(for model: TranscriptionModel) -> Duration {
+        model.engine == .gigaAM ? .milliseconds(900) : .milliseconds(450)
+    }
+    /// Silence this long ends a phrase: its words are kept, and the next
+    /// decodes start after it.
+    private static let livePreviewPause: TimeInterval = 0.7
+    /// Kept words beyond these are past the line's start; dropping them
+    /// keeps the joins short however long the dictation runs.
+    private static let livePreviewKeptWords = 40
     /// Processing of the last dictation, or the stream shutdown of a cancelled
     /// one. The next dictation's stream waits for it: the stream and the final
     /// decode share one WhisperKit pipeline.
@@ -218,6 +236,7 @@ final class AppState: ObservableObject {
 
     deinit {
         streamingTranscriptionTask?.cancel()
+        livePreviewTask?.cancel()
     }
 
     var isReadyForUse: Bool {
@@ -294,6 +313,16 @@ final class AppState: ObservableObject {
 
         streamingTranscriptionTask?.cancel()
         let previousDictation = dictationTask
+        startLivePreview(after: previousDictation)
+        var onStreamText: (@Sendable (String) -> Void)?
+        if settings.showsLivePreview {
+            onStreamText = { [weak self] text in
+                Task { @MainActor in
+                    guard let self, self.settings.showsLivePreview else { return }
+                    self.floatingIndicatorController.setPreviewText(text)
+                }
+            }
+        }
         streamingTranscriptionTask = Task { [weak self] in
             await previousDictation?.value
             guard let self, !Task.isCancelled else { return }
@@ -301,7 +330,8 @@ final class AppState: ObservableObject {
                 try await transcriptionService.startStreamingTranscription(
                     language: settings.language,
                     model: settings.profile.model,
-                    inputDeviceID: microphone
+                    inputDeviceID: microphone,
+                    onText: onStreamText
                 )
             } catch {
                 guard !Task.isCancelled else { return }
@@ -311,16 +341,86 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Shows the last words while recording. Whisper's come from its
+    /// stream. Parakeet and GigaAM don't stream, so the phrase being spoken
+    /// is decoded again and again, each pass after the one before; a pause
+    /// keeps its words, and the next phrase is decoded on its own. A phrase
+    /// longer than the window is decoded from its last few seconds, so the
+    /// load stays the same however long the dictation runs. The pasted text
+    /// still comes from the full decode once recording stops.
+    private func startLivePreview(after previousDictation: Task<Void, Never>?) {
+        stopLivePreview()
+        let model = settings.profile.model
+        guard settings.showsLivePreview, !model.supportsStreaming else { return }
+        let language = settings.language
+        livePreviewTask = Task { [weak self] in
+            // The previous dictation's final decode uses the same model.
+            await previousDictation?.value
+            /// Words of the phrases before the last pause.
+            var kept = ""
+            /// Words of the phrase being spoken, and where it starts.
+            var phrase = ""
+            var phraseStart: TimeInterval = 0
+            /// Whether there's speech the last decode hasn't heard.
+            var hasNewSpeech = false
+
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.livePreviewInterval(for: model))
+                // A new profile mid-recording unloads this model; turning the
+                // words off stops them.
+                guard let self, !Task.isCancelled, status == .recording,
+                      settings.showsLivePreview, settings.profile.model == model
+                else { return }
+                let (audio, end) = await audioRecorder.recordedAudio(from: phraseStart, atMost: Self.livePreviewWindow)
+                // Audio shorter than a pause, as just after one, counts as a
+                // pause unless it holds speech.
+                let isPaused = !audio.suffix(from: audio.duration - Self.livePreviewPause).containsLikelySpeech
+
+                if isPaused, !hasNewSpeech {
+                    // Silence since the last decode: the phrase is done.
+                    if !phrase.isEmpty {
+                        kept = TranscriptText.words(in: TranscriptText.joined(prefix: kept, continuation: phrase))
+                            .suffix(Self.livePreviewKeptWords)
+                            .joined(separator: " ")
+                        phrase = ""
+                    }
+                    phraseStart = end
+                    continue
+                }
+                hasNewSpeech = !isPaused
+                let text = await transcriptionService.previewTranscript(
+                    of: audio,
+                    // A window cut out of a longer phrase may start mid-word.
+                    dropsFirstWord: end - audio.duration > phraseStart + 0.05,
+                    language: language,
+                    model: model
+                )
+                guard !Task.isCancelled, let text, !text.isEmpty else { continue }
+                phrase = text
+                floatingIndicatorController.setPreviewText(TranscriptText.joined(prefix: kept, continuation: phrase))
+            }
+        }
+    }
+
+    /// The indicator clears the words itself once recording stops.
+    private func stopLivePreview() {
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
+    }
+
     /// Escape during a dictation drops the recording, or its processing if
     /// the key was already released, and nothing is pasted.
     func cancelDictation() {
         switch status {
         case .recording:
+            let livePreview = livePreviewTask
+            stopLivePreview()
             _ = audioRecorder.stopRecording()
             let streamingTask = streamingTranscriptionTask
             streamingTask?.cancel()
             streamingTranscriptionTask = nil
             dictationTask = Task { [weak self] in
+                await livePreview?.value
                 await streamingTask?.value
                 _ = await self?.transcriptionService.stopStreamingTranscription()
             }
@@ -342,6 +442,10 @@ final class AppState: ObservableObject {
     func finishDictation() {
         guard canStopRecording else { return }
 
+        // A preview decode already running isn't stopped by the cancel; the
+        // final decode waits for it rather than share the model with it.
+        let livePreview = livePreviewTask
+        stopLivePreview()
         audioLevel = 0
         status = .transcribing
         playFeedback(.recordingStopped)
@@ -364,6 +468,7 @@ final class AppState: ObservableObject {
 
             let recordedAudio = audioRecorder.stopRecording()
             timing.mark("audio stopped duration=\(formattedSeconds(recordedAudio.duration))s samples=\(recordedAudio.samples.count)")
+            await livePreview?.value
 
             // Independent of the stream, so it runs while the stream stops.
             async let speechDetection = speechDetector.detect(in: recordedAudio)
@@ -620,7 +725,10 @@ final class AppState: ObservableObject {
     /// Shows the indicator so the user can drag it where it should appear.
     func beginIndicatorPositioning() {
         guard status != .recording, status != .transcribing else { return }
-        isPositioningIndicator = floatingIndicatorController.beginPositioning(appearance: settings.indicatorAppearance)
+        isPositioningIndicator = floatingIndicatorController.beginPositioning(
+            appearance: settings.indicatorAppearance,
+            showsWords: settings.showsLivePreview
+        )
     }
 
     /// Hides the indicator again, keeping where it was left if `keeps`.

@@ -42,7 +42,7 @@ final class AudioRecorderService {
 
     func stopRecording() -> RecordedAudio {
         guard let capture else {
-            return RecordedAudio(samples: [], sampleRate: RecordedAudio.speechSampleRate)
+            return Self.speechAudio([], sampleRate: RecordedAudio.speechSampleRate)
         }
 
         self.capture = nil
@@ -55,8 +55,27 @@ final class AudioRecorderService {
 
         // Resampled once here so the VAD and the decoders all get audio at
         // their native rate instead of each converting the whole recording.
-        return RecordedAudio(samples: capture.recordedSamples(), sampleRate: capture.sampleRate)
-            .resampled(to: RecordedAudio.speechSampleRate)
+        return Self.speechAudio(capture.recordedSamples(), sampleRate: capture.sampleRate)
+    }
+
+    /// The recording so far from `start` seconds on, but no more than its
+    /// last `limit` seconds, at the speech rate, and where the recording
+    /// ends, in seconds; empty when nothing is being recorded. Copied and
+    /// resampled off the main actor.
+    func recordedAudio(from start: TimeInterval, atMost limit: TimeInterval) async -> (audio: RecordedAudio, end: TimeInterval) {
+        guard let capture else {
+            return (Self.speechAudio([], sampleRate: RecordedAudio.speechSampleRate), 0)
+        }
+        return await Task.detached(priority: .userInitiated) {
+            let rate = capture.sampleRate
+            let (samples, total) = capture.samples(from: Int(start * rate), atMost: Int(limit * rate))
+            return (Self.speechAudio(samples, sampleRate: rate), Double(total) / rate)
+        }.value
+    }
+
+    /// `samples` at the rate the VAD and the decoders take.
+    nonisolated private static func speechAudio(_ samples: [Float], sampleRate: Double) -> RecordedAudio {
+        RecordedAudio(samples: samples, sampleRate: sampleRate).resampled(to: RecordedAudio.speechSampleRate)
     }
 
     private func showLevel(_ level: Double, bands: SpectrumBands) {

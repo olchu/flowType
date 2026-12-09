@@ -20,7 +20,7 @@ Recognition runs on your Mac, with Whisper, NVIDIA Parakeet or Sber GigaAM. Your
 </p>
 
 1. Hold `Fn` in any app. A short cue plays and the indicator appears above the Dock.
-2. Speak. The indicator follows your voice, and Whisper models start transcribing while you're still talking.
+2. Speak. The indicator follows your voice, and the words you've said so far appear next to it.
 3. Release `Fn`. FlowType trims the silence, decodes the remaining tail and cleans up the text.
 4. The text is pasted into the field that had focus, and your clipboard gets its previous contents back.
 
@@ -58,7 +58,9 @@ Whisper recognises speech while you're still recording, so there's very little l
 - *Full recording* transcribes the whole recording after you release the key. It's the baseline the other modes are compared against.
 - *Stream only* uses the streaming text as is. It's the fastest mode, but the last words are less reliable.
 
-Parakeet and GigaAM run on the Neural Engine and decode the whole recording in a fraction of a second. They have no streaming preview. GigaAM takes 25 seconds at a time, so longer dictations are split at the quietest moments.
+Parakeet and GigaAM run on the Neural Engine and decode the whole recording in a fraction of a second. GigaAM takes 25 seconds at a time, so longer dictations are split at the quietest moments.
+
+While you speak, the last words show on a line next to the indicator, and the oldest fade out at its left end. Whisper's come from its stream. Parakeet and GigaAM don't stream, so the phrase you're saying is decoded again every half second or so (GigaAM, which always decodes a 25-second window, every second), each pass after the one before. A pause keeps its words and the next phrase is decoded on its own, and a phrase longer than 8 seconds is decoded from its end, so the load stays the same however long you talk; nothing is decoded while you're silent. The line widens smoothly as the words come and doesn't narrow in pauses; once full, it scrolls. The pasted text still comes from the full recording, so it can differ a little from the line. You can turn the line off under Indicator.
 
 Silero VAD checks whether a recording contains speech and trims the silence. Without that check, Whisper tends to hallucinate subtitle lines like "To be continued..." on silent audio.
 
@@ -153,7 +155,7 @@ The menu shows the current status and model loading progress, switches the indic
 - Transcription: language, streaming mode and text cleanup, including the provider, key and model of an external LLM.
 - Text Rules: fitting the text around the cursor, the full stop at the end, filler words, numbers as digits, spoken punctuation, the dictionary and the undo command.
 - Snippets: phrases that stand for longer text, such as your email or address.
-- Indicator: style (Aurora, Bars, Waves, Dots or Particles), colour or palette, position and sensitivity, with a live preview. *Choose…* under Position shows the indicator so you can drag it anywhere on any screen; it appears there from then on.
+- Indicator: style (Aurora, Bars, Waves, Dots or Particles), colour or palette, the words while speaking, position and sensitivity, with a live preview. *Choose…* under Position shows the indicator so you can drag it anywhere on any screen; it appears there from then on.
 - Sounds: on/off, volume and cue previews.
 
 On first launch, an onboarding window offers to download the selected model.

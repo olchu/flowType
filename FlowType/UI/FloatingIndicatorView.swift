@@ -324,6 +324,20 @@ extension IndicatorStyle {
         }
     }
 
+    /// How far the drawing reaches up and down from the frame's centre at
+    /// its loudest, so the live words keep clear of it.
+    var drawingHalfHeight: CGFloat {
+        switch self {
+        case .bars:
+            11
+        case .waves, .dots, .particles:
+            30
+        case .aurora:
+            // The sphere swollen by a loud voice.
+            AuroraLayerView.sphereRadius * 1.4
+        }
+    }
+
     /// Gap between the Dock and the bottom of the frame. The waves, dots,
     /// particles and aurora frames have a transparent margin for their glow
     /// (and for the aurora, its swell and burst), so they can dip behind the

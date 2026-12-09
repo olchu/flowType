@@ -4,7 +4,8 @@ import FluidAudio
 /// NVIDIA Parakeet TDT (Ultra, 25 European languages) running on the Neural
 /// Engine through FluidAudio. It decodes a whole dictation in a fraction of a
 /// second and, unlike Whisper, does not invent text for silence, so it needs no
-/// streaming preview or tail re-decoding.
+/// streaming or tail re-decoding; the live preview decodes the last few seconds
+/// over and over instead.
 ///
 /// Kept in its own file: FluidAudio and WhisperKit export clashing type names.
 actor ParakeetTranscriber {

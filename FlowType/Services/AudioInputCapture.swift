@@ -153,6 +153,15 @@ nonisolated final class AudioInputCapture: @unchecked Sendable {
         queue.sync { recorded }
     }
 
+    /// The samples recorded so far from index `start` on, but no more than
+    /// the last `limit`, mixed down to mono; and how many there are in all.
+    func samples(from start: Int, atMost limit: Int) -> (samples: [Float], total: Int) {
+        queue.sync {
+            let from = max(start, recorded.count - limit, 0)
+            return (from < recorded.count ? Array(recorded[from...]) : [], recorded.count)
+        }
+    }
+
     /// Whether this call closed the device.
     @discardableResult
     private func tearDown() -> Bool {

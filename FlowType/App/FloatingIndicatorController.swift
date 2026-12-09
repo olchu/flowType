@@ -5,7 +5,15 @@ import SwiftUI
 final class FloatingIndicatorController {
     private var panel: NSPanel?
     private let model = FloatingIndicatorModel()
+    /// The last words while recording, in a panel of its own next to the
+    /// indicator; a child of its panel, so it moves along when dragged.
+    private var previewPanel: NSPanel?
+    private let preview = LivePreviewModel()
     private var hideTask: Task<Void, Never>?
+    /// Keeps the words next to the indicator while it is dragged into place.
+    private var panelMoves: NSObjectProtocol?
+    /// Words beyond these are past the line's start.
+    private static let previewWordLimit = 40
     /// The pasted confirmation hides itself once it has been seen, so the
     /// ready status that follows a paste must not cut it short.
     private var isShowingPasted = false
@@ -31,7 +39,11 @@ final class FloatingIndicatorController {
             model.show(.status(.recording), appearance: appearance, startsNewPresentation: false)
             let size = appearance.style.indicatorSize
             panel.setFrame(NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height), display: true)
+            positionPreview()
             return
+        }
+        if status != .recording || isModelLoading {
+            setPreviewText("")
         }
         if isModelLoading {
             cancelPendingHide()
@@ -69,9 +81,30 @@ final class FloatingIndicatorController {
         model.audioBands = bands
     }
 
+    /// Shows `text` next to the indicator while it records, or while it is
+    /// placed; empty hides it. Words arriving after recording stopped are
+    /// dropped: they clear when the status leaves recording.
+    func setPreviewText(_ text: String) {
+        // Only the end shows; the rest would only be laid out and clipped.
+        let text = TranscriptText.words(in: text).suffix(Self.previewWordLimit).joined(separator: " ")
+        guard text != preview.text else { return }
+        guard !text.isEmpty else {
+            preview.text = ""
+            return
+        }
+        guard let panel, panel.isVisible, isPositioning || model.content == .status(.recording) else { return }
+        let previewPanel = previewPanel ?? makePanel(size: LivePreviewView.size, content: LivePreviewView(model: preview))
+        self.previewPanel = previewPanel
+        if previewPanel.parent == nil {
+            positionPreview()
+            panel.addChildWindow(previewPanel, ordered: .above)
+        }
+        preview.text = text
+    }
+
     /// Shows the indicator where it would appear, draggable to anywhere on
     /// any screen. Returns whether placing started.
-    func beginPositioning(appearance: IndicatorAppearance) -> Bool {
+    func beginPositioning(appearance: IndicatorAppearance, showsWords: Bool) -> Bool {
         guard !isPositioning else { return true }
         cancelPendingHide()
         present(.status(.recording), appearance: appearance)
@@ -86,6 +119,16 @@ final class FloatingIndicatorController {
         model.isPositioning = true
         demoVoice = Task { [model] in
             await DemoVoice.drive(model)
+        }
+        // Shows where the words will be; it follows the drag, and goes
+        // above or below as the indicator crosses the middle of a screen.
+        if showsWords {
+            setPreviewText("Your words appear here as you speak")
+            panelMoves = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.positionPreview() }
+            }
         }
         return true
     }
@@ -102,6 +145,11 @@ final class FloatingIndicatorController {
         panel.ignoresMouseEvents = true
         model.isPositioning = false
         setAudioLevel(0, bands: .zero)
+        hidePreview()
+        if let panelMoves {
+            NotificationCenter.default.removeObserver(panelMoves)
+        }
+        panelMoves = nil
 
         let wasMoved = panel.frame.origin != frameBeforePositioning?.origin
         frameBeforePositioning = nil
@@ -113,7 +161,7 @@ final class FloatingIndicatorController {
     }
 
     private func present(_ content: FloatingIndicatorModel.Content, appearance: IndicatorAppearance) {
-        let panel = panel ?? makePanel(style: appearance.style)
+        let panel = panel ?? makePanel(size: appearance.style.indicatorSize, content: FloatingIndicatorView(model: model))
         self.panel = panel
         isShowingPasted = content == .pasted
         // An interrupted dismissal is taken back by `show`; only a hidden
@@ -123,6 +171,7 @@ final class FloatingIndicatorController {
         model.show(content, appearance: appearance, startsNewPresentation: startsNewPresentation)
 
         position(panel)
+        positionPreview()
         if startsNewPresentation {
             panel.orderFrontRegardless()
         }
@@ -131,7 +180,7 @@ final class FloatingIndicatorController {
     private func beginDismissal() {
         isShowingPasted = false
         guard panel?.isVisible == true else {
-            panel?.orderOut(nil)
+            orderOut()
             return
         }
 
@@ -140,7 +189,7 @@ final class FloatingIndicatorController {
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(dismissalDuration))
             guard !Task.isCancelled else { return }
-            self?.panel?.orderOut(nil)
+            self?.orderOut()
         }
     }
 
@@ -157,9 +206,23 @@ final class FloatingIndicatorController {
         }
     }
 
-    private func makePanel(style: IndicatorStyle) -> NSPanel {
+    /// Hides the indicator and the words with it.
+    private func orderOut() {
+        hidePreview()
+        panel?.orderOut(nil)
+    }
+
+    private func hidePreview() {
+        preview.text = ""
+        guard let previewPanel else { return }
+        panel?.removeChildWindow(previewPanel)
+        previewPanel.orderOut(nil)
+    }
+
+    /// A click-through, transparent panel above other apps, on every Space.
+    private func makePanel(size: CGSize, content: some View) -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: style.indicatorSize),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -174,7 +237,7 @@ final class FloatingIndicatorController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.ignoresMouseEvents = true
 
-        let hostingView = NSHostingView(rootView: FloatingIndicatorView(model: model))
+        let hostingView = NSHostingView(rootView: content)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
@@ -191,10 +254,7 @@ final class FloatingIndicatorController {
         // corner. Above the Dock if that screen is gone. The edges count:
         // the centre is kept on them when dragged past, and `contains`
         // leaves the top and right ones out.
-        if let centre = placement, NSScreen.screens.contains(where: { screen in
-            (screen.frame.minX...screen.frame.maxX).contains(centre.x)
-                && (screen.frame.minY...screen.frame.maxY).contains(centre.y)
-        }) {
+        if let centre = placement, Self.screen(containing: centre) != nil {
             panel.setFrame(NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height), display: true)
             return
         }
@@ -204,6 +264,35 @@ final class FloatingIndicatorController {
         let x = visibleFrame.midX - size.width / 2
         let y = visibleFrame.minY + style.bottomInset
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+    }
+}
+
+extension FloatingIndicatorController {
+    /// The screen `point` is on, its edges included: `NSRect.contains`
+    /// leaves out the top and right ones, where a dragged indicator stops.
+    private static func screen(containing point: CGPoint) -> NSScreen? {
+        NSScreen.screens.first { screen in
+            (screen.frame.minX...screen.frame.maxX).contains(point.x)
+                && (screen.frame.minY...screen.frame.maxY).contains(point.y)
+        }
+    }
+
+    /// Puts the words above the indicator when it is in the lower half of
+    /// its screen, as above the Dock, and below it otherwise, kept on the
+    /// screen sideways.
+    private func positionPreview() {
+        guard let panel, let previewPanel else { return }
+        let size = LivePreviewView.size
+        let centre = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let screen = Self.screen(containing: centre) ?? panel.screen ?? NSScreen.main
+        let reach = model.style.drawingHalfHeight + 4
+        let isAbove = centre.y < screen?.frame.midY ?? .infinity
+        var x = centre.x - size.width / 2
+        if let visible = screen?.visibleFrame {
+            x = min(max(x, visible.minX), visible.maxX - size.width)
+        }
+        let y = isAbove ? centre.y + reach : centre.y - reach - size.height
+        previewPanel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 }
 

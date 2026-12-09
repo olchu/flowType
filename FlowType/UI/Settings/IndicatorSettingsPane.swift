@@ -52,6 +52,14 @@ struct IndicatorSettingsPane: View {
                 }
             }
 
+            SettingsSection("Text") {
+                SettingsToggle(
+                    "Show words while speaking",
+                    subtitle: "The last words appear next to the indicator as you talk. What's pasted comes from the whole recording, so it can differ a little.",
+                    isOn: $appState.settings.showsLivePreview
+                )
+            }
+
             SettingsSection(
                 "Position",
                 footer: "Choose, then drag the indicator anywhere on any screen. It appears there every time; if that screen is gone, it goes back above the Dock."

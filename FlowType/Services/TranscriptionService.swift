@@ -112,10 +112,32 @@ final class TranscriptionService {
         return transcript
     }
 
+    /// Text for the live preview of a model that doesn't stream: the words
+    /// in `audio`, the last few seconds of the recording. When the window
+    /// was cut out of a longer recording its first word may be cut in half,
+    /// so it is left out. Nil if the decode failed.
+    func previewTranscript(
+        of audio: RecordedAudio,
+        dropsFirstWord: Bool,
+        language: TranscriptionLanguage,
+        model: TranscriptionModel
+    ) async -> String? {
+        // Whisper previews its stream instead.
+        guard model.engine != .whisperKit,
+              let text = try? await transcribe(audio, language: language, model: model)
+        else {
+            return nil
+        }
+        return dropsFirstWord ? TranscriptText.words(in: text).dropFirst().joined(separator: " ") : text
+    }
+
+    /// `onText`, if given, gets the stream's text so far every time it
+    /// changes, on WhisperKit's thread.
     func startStreamingTranscription(
         language: TranscriptionLanguage,
         model: TranscriptionModel,
-        inputDeviceID: AudioDeviceID?
+        inputDeviceID: AudioDeviceID?,
+        onText: (@Sendable (String) -> Void)? = nil
     ) async throws {
         await stopStreamingTranscription()
         streamSnapshot.reset()
@@ -145,13 +167,18 @@ final class TranscriptionService {
             requiredSegmentsForConfirmation: 1
         ) { [streamSnapshot] _, newState in
             // Only stored here: the text is merged once, when the dictation
-            // stops, rather than on every state change.
-            streamSnapshot.update(StreamSnapshot(
+            // stops, rather than on every state change; the preview, if any,
+            // gets its own merge.
+            let snapshot = StreamSnapshot(
                 confirmedSegments: newState.confirmedSegments,
                 unconfirmedSegments: newState.unconfirmedSegments,
                 currentText: newState.currentText,
                 confirmedEndSeconds: TimeInterval(newState.lastConfirmedSegmentEndSeconds)
-            ))
+            )
+            // The state changes with every audio buffer; the text far less.
+            if streamSnapshot.update(snapshot), let onText {
+                onText(TranscriptText.clean(Self.transcript(from: snapshot)))
+            }
         }
 
         streamTranscriber = transcriber
@@ -288,8 +315,15 @@ private final class StreamSnapshotStore: @unchecked Sendable {
     nonisolated(unsafe) private var snapshot = StreamSnapshot()
     private let lock = NSLock()
 
-    nonisolated func update(_ newSnapshot: StreamSnapshot) {
-        lock.withLock { snapshot = newSnapshot }
+    /// Returns whether the text in it changed.
+    @discardableResult
+    nonisolated func update(_ newSnapshot: StreamSnapshot) -> Bool {
+        lock.withLock {
+            defer { snapshot = newSnapshot }
+            return newSnapshot.currentText != snapshot.currentText
+                || newSnapshot.confirmedSegments.count != snapshot.confirmedSegments.count
+                || newSnapshot.unconfirmedSegments.map(\.text) != snapshot.unconfirmedSegments.map(\.text)
+        }
     }
 
     nonisolated func current() -> StreamSnapshot {

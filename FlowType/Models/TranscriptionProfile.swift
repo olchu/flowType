@@ -33,9 +33,9 @@ enum TranscriptionProfile: String, CaseIterable, Codable, Identifiable {
         case .accurate:
             "Best accuracy, slower startup"
         case .parakeet:
-            "NVIDIA Parakeet: fastest, accurate on Russian, English and 23 more European languages. No live preview while recording."
+            "NVIDIA Parakeet: fastest, accurate on Russian, English and 23 more European languages."
         case .gigaAM:
-            "Sber GigaAM v3: the most accurate on Russian, writes punctuation and numbers itself. Russian only. No live preview while recording."
+            "Sber GigaAM v3: the most accurate on Russian, writes punctuation and numbers itself. Russian only."
         }
     }
 }
