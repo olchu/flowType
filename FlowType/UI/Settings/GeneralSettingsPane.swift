@@ -20,6 +20,21 @@ struct GeneralSettingsPane: View {
                     .fixedSize()
                 }
 
+                SettingsRow(
+                    "Hold to ask AI",
+                    subtitle: "Select text and say what to do with it, \u{201C}make it shorter\u{201D}, or with nothing selected say what to write. Uses the External LLM under Transcription if it's connected, otherwise the model on this Mac."
+                        + (appState.settings.aiKey == nil ? "" : " Now: \(appState.aiModelDescription).")
+                ) {
+                    Picker("Hold to ask AI", selection: $appState.settings.aiKey) {
+                        Text("Off").tag(DictationKey?.none)
+                        ForEach(DictationKey.allCases.filter { $0 != appState.settings.dictationKey }) { key in
+                            Text(key.rawValue).tag(DictationKey?.some(key))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
                 SettingsToggle(
                     "Double-press for hands-free",
                     subtitle: "Keeps recording after you let go, until you press the key once more. Esc cancels.",
@@ -92,6 +107,13 @@ struct GeneralSettingsPane: View {
                     subtitle: "Insert the text into the focused field. When off, it is only copied.",
                     isOn: $appState.settings.autoPaste
                 )
+
+                SettingsToggle(
+                    "Return sends",
+                    subtitle: "Press Return while you dictate, or while the text is processed, to paste it and press Return, as when sending a message.",
+                    isOn: $appState.settings.returnSends
+                )
+                .disabled(!appState.settings.autoPaste)
 
                 SettingsToggle(
                     "Restore clipboard",

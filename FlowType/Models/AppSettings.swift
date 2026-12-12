@@ -174,6 +174,24 @@ enum IndicatorStyle: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+/// What happens to the Mac's other sound while recording.
+enum OtherAudioWhileRecording: String, Codable, CaseIterable, Identifiable {
+    case keep = "Keep"
+    case lower = "Lower"
+    case mute = "Mute"
+
+    var id: Self { self }
+
+    /// The part of the volume left; nil leaves it alone.
+    var volumeFraction: Double? {
+        switch self {
+        case .keep: nil
+        case .lower: 0.25
+        case .mute: 0
+        }
+    }
+}
+
 /// The key held to dictate. Modifiers only: they can be held like Fn, and
 /// typing never presses one alone. The right-hand ones are rarely used for
 /// shortcuts.
@@ -237,11 +255,18 @@ struct AppSettings: Codable, Equatable {
     var undoesByVoice = true
     var keepsHistory = true
     var dictationKey: DictationKey = .fn
+    /// Held to have the AI rewrite the selection, or write what's asked;
+    /// nil when it's off. Never the dictation key: AppState turns it off
+    /// when the dictation key becomes the same.
+    var aiKey: DictationKey?
     /// Double-pressing the key keeps recording until it is pressed again.
     var handsFreeByDoublePress = true
     /// A forgotten hands-free recording finishes by itself after this long.
     var handsFreeLimitMinutes = 10
     var autoPaste = true
+    /// Return pressed during a dictation pastes it and presses Return, as
+    /// when sending a message.
+    var returnSends = true
     var restoreClipboard = true
     /// The chosen microphone's `AudioInputDevice.uid`; nil follows the
     /// system's. Kept while the microphone is unplugged, so it is used again
@@ -260,6 +285,7 @@ struct AppSettings: Codable, Equatable {
     var playsSounds = true
     /// Scales every feedback cue; 0.5 is the recommended level.
     var soundVolume = 0.5
+    var otherAudioWhileRecording: OtherAudioWhileRecording = .lower
 
     init() {}
 
@@ -300,9 +326,14 @@ struct AppSettings: Codable, Equatable {
         undoesByVoice = try container.decodeIfPresent(Bool.self, forKey: .undoesByVoice) ?? defaults.undoesByVoice
         keepsHistory = try container.decodeIfPresent(Bool.self, forKey: .keepsHistory) ?? defaults.keepsHistory
         dictationKey = (try? container.decodeIfPresent(DictationKey.self, forKey: .dictationKey)) ?? defaults.dictationKey
+        aiKey = try? container.decodeIfPresent(DictationKey.self, forKey: .aiKey)
+        if aiKey == dictationKey {
+            aiKey = nil
+        }
         handsFreeByDoublePress = try container.decodeIfPresent(Bool.self, forKey: .handsFreeByDoublePress) ?? defaults.handsFreeByDoublePress
         handsFreeLimitMinutes = try container.decodeIfPresent(Int.self, forKey: .handsFreeLimitMinutes) ?? defaults.handsFreeLimitMinutes
         autoPaste = try container.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? defaults.autoPaste
+        returnSends = try container.decodeIfPresent(Bool.self, forKey: .returnSends) ?? defaults.returnSends
         restoreClipboard = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboard) ?? defaults.restoreClipboard
         microphoneUID = try container.decodeIfPresent(String.self, forKey: .microphoneUID)
         microphoneSensitivity = try container.decodeIfPresent(Double.self, forKey: .microphoneSensitivity) ?? defaults.microphoneSensitivity
@@ -313,5 +344,6 @@ struct AppSettings: Codable, Equatable {
         indicatorPosition = try? container.decodeIfPresent(CGPoint.self, forKey: .indicatorPosition)
         playsSounds = try container.decodeIfPresent(Bool.self, forKey: .playsSounds) ?? defaults.playsSounds
         soundVolume = try container.decodeIfPresent(Double.self, forKey: .soundVolume) ?? defaults.soundVolume
+        otherAudioWhileRecording = (try? container.decodeIfPresent(OtherAudioWhileRecording.self, forKey: .otherAudioWhileRecording)) ?? defaults.otherAudioWhileRecording
     }
 }

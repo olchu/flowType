@@ -27,9 +27,10 @@ struct AuroraIndicatorView: NSViewRepresentable {
     static let sphereCenterAboveDock: CGFloat = 32
     /// The burst, from the pop to the last wisp of smoke.
     static let burstDuration: TimeInterval = 0.65
-    /// The burst played backwards on appearing, quicker: the smoke gathers
-    /// out of nothing into a clot, which then swells into the bubble.
-    static let gatherDuration: TimeInterval = 0.25
+    /// The burst played backwards on appearing, much quicker: the smoke
+    /// gathers out of nothing into a clot, which then swells into the
+    /// bubble. Short, as the indicator answers the key being pressed.
+    static let gatherDuration: TimeInterval = 0.12
     /// How far into the burst the gathering starts from: nearly all of the
     /// smoke is gone there, without wasting time on the invisible end.
     static let gatherStart = 0.9
@@ -261,8 +262,8 @@ final class AuroraLayerView: MetalIndicatorLayerView {
             growthVelocity = 0
             isGathering = burst > 0
         } else {
-            // About 0.3 s to swell from the clot, with a little overshoot.
-            Self.spring(&growth, &growthVelocity, toward: 1, frequency: 14, damping: 0.5, elapsed: elapsed)
+            // About 0.2 s to swell from the clot, with a little overshoot.
+            Self.spring(&growth, &growthVelocity, toward: 1, frequency: 22, damping: 0.5, elapsed: elapsed)
         }
     }
 

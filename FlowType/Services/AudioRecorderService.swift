@@ -6,41 +6,82 @@ import Foundation
 final class AudioRecorderService {
     enum AudioRecorderError: LocalizedError {
         case alreadyRecording
+        /// Stopped before the microphone was open.
+        case stoppedWhileStarting
 
         var errorDescription: String? {
             switch self {
             case .alreadyRecording:
                 "Recording is already in progress."
+            case .stoppedWhileStarting:
+                "Recording stopped before the microphone was open."
             }
         }
     }
 
     private var capture: AudioInputCapture?
     private var isRecording: Bool { capture != nil }
+    /// The microphone being opened, until a start takes it.
+    private var opening: Task<AudioInputCapture, Error>?
+    /// Counts the starts: only the latest one takes the microphone.
+    private var startCount = 0
+    /// `stopRecording` came while the microphone was opening; it's closed
+    /// as soon as it's open, unless another start comes first.
+    private var isStopRequested = false
     /// The level of each buffer, and the shape of its spectrum; see
     /// SpectrumAnalyzer.
     var onLevelChanged: ((Double, SpectrumBands) -> Void)?
 
     /// Records from `inputDeviceID`, or from the system's microphone.
-    func startRecording(inputDeviceID: AudioDeviceID?) throws {
+    /// Returns once the microphone is open, which for a Bluetooth headset
+    /// switching to its microphone can take seconds; the main thread is free
+    /// meanwhile. A start while a stopped one is still opening the
+    /// microphone takes it over rather than open it twice. Throws
+    /// `stoppedWhileStarting` when `stopRecording` or a later start came
+    /// first.
+    func startRecording(inputDeviceID: AudioDeviceID?) async throws {
         guard !isRecording else {
             throw AudioRecorderError.alreadyRecording
         }
 
-        let capture = try AudioInputStall.run {
-            try Self.startCapture(inputDeviceID: inputDeviceID) { [weak self] level, bands in
-                Task { @MainActor in
-                    self?.showLevel(level, bands: bands)
+        startCount += 1
+        let start = startCount
+        isStopRequested = false
+        let opening = opening ?? Task {
+            try await AudioInputStall.run {
+                try Self.startCapture(inputDeviceID: inputDeviceID) { [weak self] level, bands in
+                    Task { @MainActor in
+                        self?.showLevel(level, bands: bands)
+                    }
                 }
+            } discardingLateResult: { capture in
+                capture.stop()
             }
-        } discardingLateResult: { capture in
-            capture.stop()
         }
+        self.opening = opening
 
+        let result = await opening.result
+        // A later start waits for the same microphone and takes it.
+        guard start == startCount else {
+            throw AudioRecorderError.stoppedWhileStarting
+        }
+        self.opening = nil
+        let capture = try result.get()
+        guard !isStopRequested else {
+            isStopRequested = false
+            // Off the main thread: closing can hang as opening can.
+            Task.detached {
+                try? AudioInputStall.run { capture.stop() }
+            }
+            throw AudioRecorderError.stoppedWhileStarting
+        }
         self.capture = capture
     }
 
     func stopRecording() -> RecordedAudio {
+        if opening != nil {
+            isStopRequested = true
+        }
         guard let capture else {
             return Self.speechAudio([], sampleRate: RecordedAudio.speechSampleRate)
         }

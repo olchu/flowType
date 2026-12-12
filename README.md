@@ -11,6 +11,8 @@
 
 FlowType is a free, open-source menu bar app that lets you dictate into any app on your Mac. Hold `Fn`, speak, let go, and the text is pasted wherever your cursor is.
 
+See it at work, with sound, on [olchu.github.io/flowType](https://olchu.github.io/flowType/), or [download the app](https://github.com/olchu/flowType/releases/latest/download/FlowType.dmg).
+
 Recognition runs on your Mac, with Whisper, NVIDIA Parakeet or Sber GigaAM. Your audio stays in memory and is never written to disk, and the app needs the network only once, to download the models. If you want a stronger model to clean up the text, you can connect your own, in the cloud or on your Mac.
 
 ## How it works
@@ -27,6 +29,8 @@ Recognition runs on your Mac, with Whisper, NVIDIA Parakeet or Sber GigaAM. Your
 If you press `Fn` and say nothing, nothing is pasted: the speech detector drops empty recordings.
 
 To cancel, press `Esc` while recording or while the text is being processed. Nothing is pasted, and the `Esc` doesn't reach the app you're typing in.
+
+To send what you say, press `Return` while recording or while the text is being processed. The recording stops, the text is pasted, and FlowType presses `Return` once the app has taken it, so a chat message or a prompt goes off straight away. Like `Esc`, that `Return` doesn't reach the app. `Return` with `⇧`, `⌥`, `⌘` or `⌃` goes to the app as usual, so `⇧Return` still starts a new line, and the AI key doesn't take `Return` while its answer comes. You can turn this off in *Settings → General*.
 
 For a long dictation, double-press `Fn` and let go: the recording goes on without holding the key, until you press it once more. `Esc` cancels it as usual. A recording you forgot about finishes by itself after 10 minutes and its text is pasted; you can change the limit in *Settings → General*.
 
@@ -60,7 +64,7 @@ Whisper recognises speech while you're still recording, so there's very little l
 
 Parakeet and GigaAM run on the Neural Engine and decode the whole recording in a fraction of a second. GigaAM takes 25 seconds at a time, so longer dictations are split at the quietest moments.
 
-While you speak, the last words show on a line next to the indicator, and the oldest fade out at its left end. Whisper's come from its stream. Parakeet and GigaAM don't stream, so the phrase you're saying is decoded again every half second or so (GigaAM, which always decodes a 25-second window, every second), each pass after the one before. A pause keeps its words and the next phrase is decoded on its own, and a phrase longer than 8 seconds is decoded from its end, so the load stays the same however long you talk; nothing is decoded while you're silent. The line widens smoothly as the words come and doesn't narrow in pauses; once full, it scrolls. The pasted text still comes from the full recording, so it can differ a little from the line. You can turn the line off under Indicator.
+While you speak, the last words show on a line next to the indicator. Whisper's come from its stream. Parakeet and GigaAM don't stream, so the phrase you're saying is decoded again and again, each pass after the one before and after a pause as long as the pass took, so the model works at most half the time. Parakeet takes about 50 ms on an M5 and updates the line several times a second; GigaAM, which always decodes a 25-second window, and slower Macs update it less often. A pause keeps its words and the next phrase is decoded on its own, and a phrase longer than 8 seconds is decoded from its end, so the load stays the same however long you talk; nothing is decoded while you're silent. The line widens smoothly as the words come and doesn't narrow in pauses; once full, it holds the last whole words that fit, and the oldest leaves before it could be cut off while the rest slide left into its room. With the Aurora there's no capsule: the words hang in the air over a soft shadow, each new word gathers out of a puff of smoke into its place, the oldest word slides on left past the line's start and dissolves in the palette's colours, and at the end the whole line goes the way the bubble does, drawn by a small shader that runs only while they move. The pasted text still comes from the full recording, so it can differ a little from the line. You can turn the line off under Indicator.
 
 Silero VAD checks whether a recording contains speech and trims the silence. Without that check, Whisper tends to hallucinate subtitle lines like "To be continued..." on silent audio.
 
@@ -107,6 +111,17 @@ The API key is kept in the Keychain, separately for each provider. *Check* lists
 
 With a cloud provider, the text of every dictation goes to that provider, and its privacy terms apply. The audio and your snippets never leave your Mac.
 
+### Asking the AI
+
+A second key, chosen under General as *Hold to ask AI*, turns what you say into a request to a model instead of text to paste. Your ordinary dictation key stays as it is, and the AI key works the same way: hold it while you speak, or double-press it for hands-free.
+
+- With text selected, say what to do with it: “make it shorter”, “сделай вежливее”, “translate into English”, “turn this into a list”. The answer replaces the selection, so `⌘Z` in the app brings the original back.
+- With nothing selected, say what to write: “вежливо откажись от встречи в четверг”, “a short thank-you note to the team”. The answer is pasted at the cursor, and up to 1,500 characters before the cursor go along with the request, so a reply fits the conversation.
+
+It uses the External LLM from the settings when one is connected, whatever the cleanup mode, and otherwise the local model chosen for cleanup; the settings row says which one it is now. A local model that isn't loaded yet starts loading on the first request, downloading the first time, and that request asks you to try again in a minute; *Load* under Transcription does it ahead of time. The answer can take up to a minute, or two from a server on your Mac. The whitespace around the selection is kept, so a rewritten paragraph keeps its line break. Apps that don't tell their selection through Accessibility, as many Electron apps don't, get a ⌘C instead, and your clipboard is put back right after, even if the app copies late. In editors that copy the whole line when nothing is selected and don't tell their selection either, that line counts as the selection. `Esc` cancels the request. Saying «отмени» doesn't take back a rewrite, since it couldn't bring the selection back; `⌘Z` in the app does.
+
+With a cloud provider, the request, the selected text and the text before the cursor go to it.
+
 ### Pasting
 
 FlowType puts the text on the clipboard, pastes it with `⌘V` into the app where you started dictating, then restores your previous clipboard (you can turn that off). The clipboard is restored once that app has actually read the text, not after a fixed delay, so a slow app never gets your old clipboard pasted instead. If you copy something in the meantime, your copy is kept. The transcript is marked as transient, so clipboard managers like Maccy, Paste and Raycast don't save it to their history. If `⌘V` fails, the text is inserted through the Accessibility API, and if that fails too, it stays on the clipboard.
@@ -137,6 +152,8 @@ Short cues play when recording starts and stops and when the text is pasted, so 
 
 The indicator doesn't mistake the start cue for your voice. With sounds off, the waves react to speech straight away.
 
+While you dictate, music, videos and calls get quieter, so they don't play over your voice, and they come back when you stop. The sound fades down after the start cue, so the cue is heard at full volume. If you change the volume yourself during a dictation, yours stays. *Settings → Sounds* lets you lower the sound (the default), mute it or leave it alone. FlowType changes the volume of your output device instead of pausing players: macOS doesn't tell other apps what is playing, and a Play/Pause press sent while nothing plays would start the music.
+
 ### History
 
 FlowType keeps the last 100 dictations from the past week. *History…* in the menu, or `⌃⌥H` from any app, opens them with a search field, and `⌃⌥H` again closes them; a click pastes one into the app in front. The history is stored on disk encrypted with AES-GCM, with the key in the Keychain, and can be cleared or switched off in *Settings → General*. Audio is never saved.
@@ -149,14 +166,14 @@ FlowType keeps the last 100 dictations from the past week. *History…* in the m
 
 The menu shows the current status and model loading progress, switches the indicator style and opens the history. Settings live in one window with a sidebar, the way System Settings does it:
 
-- General: hotkey and double press for hands-free, microphone, auto-paste and clipboard restore, history, open at login, reset settings. The microphone follows the system's unless you choose one; a chosen one that isn't connected gives way to the system's until it's back.
+- General: hotkey and double press for hands-free, the AI key, microphone, auto-paste, `Return` to send and clipboard restore, history, open at login, reset settings. The microphone follows the system's unless you choose one; a chosen one that isn't connected gives way to the system's until it's back.
 - Permissions: microphone and Accessibility. Changes you make in System Settings are picked up automatically.
 - Models: profile choice, model download and deletion, loading progress of the active model.
 - Transcription: language, streaming mode and text cleanup, including the provider, key and model of an external LLM.
 - Text Rules: fitting the text around the cursor, the full stop at the end, filler words, numbers as digits, spoken punctuation, the dictionary and the undo command.
 - Snippets: phrases that stand for longer text, such as your email or address.
 - Indicator: style (Aurora, Bars, Waves, Dots or Particles), colour or palette, the words while speaking, position and sensitivity, with a live preview. *Choose…* under Position shows the indicator so you can drag it anywhere on any screen; it appears there from then on.
-- Sounds: on/off, volume and cue previews.
+- Sounds: on/off, volume, cue previews, and what happens to other sound while you dictate.
 
 On first launch, an onboarding window offers to download the selected model.
 
@@ -232,11 +249,14 @@ You can run LLM cleanup from the command line without recording anything:
 
 # the same through the external LLM from the settings
 "Flow Type.app/Contents/MacOS/Flow Type" --cleanup-transcript "давай в среду нет в четверг" --cleanup-mode "External LLM"
+
+# answer a request as the AI key would, about a selection or without one
+"Flow Type.app/Contents/MacOS/Flow Type" --ask-ai "сделай вежливее" --ai-selection "пришли отчёт до вечера"
 ```
 
-### Updating the README images
+### Updating the README images and the website
 
-The indicator animation and the settings picture are made by scripts, so they can be redone after a change to the look:
+The indicator animation, the settings picture and the website's clips are made by scripts, so they can be redone after a change to the look:
 
 ```bash
 # records Waves, Dots, Particles and Aurora off screen and builds Docs/images/indicators.webp
@@ -244,9 +264,14 @@ scripts/record_indicators.sh
 
 # screenshots two settings panes of the installed app and builds Docs/images/settings.png
 scripts/capture_settings.sh
+
+# builds the website's clips in site/media from the promo recordings
+python3 -I scripts/site_media.py
 ```
 
-`record_indicators.sh` uses `--record-indicator`, which plays a made-up voice through one dictation at fixed steps of time and writes every frame as a PNG; see `FlowType/App/IndicatorRecorder.swift`. Both scripts need Pillow, and the first one also needs `img2webp` from `brew install webp`.
+`record_indicators.sh` uses `--record-indicator`, which plays a made-up voice through one dictation at fixed steps of time and writes every frame as a PNG; see `FlowType/App/IndicatorRecorder.swift`. Both scripts need Pillow, and the first one also needs `img2webp` from `brew install webp`. `site_media.py` needs ffmpeg and the indicators recorded for the promo films in `promo/build/indicators`.
+
+The website is plain HTML, CSS and JavaScript in `site/`, with no build step: `python3 -m http.server -d site` serves it locally, and every push to `main` that changes it publishes it to GitHub Pages.
 
 ### Tuning the waves look
 
@@ -254,7 +279,7 @@ The Wave Tuner is a hidden editor for design work. Open *Settings → Indicator*
 
 ## Privacy
 
-Audio is processed in memory and never saved. Recognition and cleanup run locally, with no cloud APIs. The network is used only to download models from Hugging Face, unless you connect a cloud model for text cleanup: then the text of each dictation, never the audio, goes to the provider you chose.
+Audio is processed in memory and never saved. Recognition and cleanup run locally, with no cloud APIs. The network is used only to download models from Hugging Face, unless you connect a cloud model for text cleanup: then the text of each dictation, never the audio, goes to the provider you chose. A request made with the AI key sends that provider the request, the selected text and some of the text before the cursor.
 
 ## Acknowledgements
 

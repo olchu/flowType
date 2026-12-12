@@ -14,9 +14,12 @@ final class AppState: ObservableObject {
                 finishIndicatorPositioning(keeps: true)
             } else {
                 handsFreeLimit?.cancel()
+                if oldValue == .recording {
+                    restoreOtherAudio()
+                }
             }
             updateFloatingIndicator()
-            updateEscapeInterception()
+            updateKeyInterception()
             if needsRestart {
                 restartWhenIdle()
             }
@@ -25,8 +28,15 @@ final class AppState: ObservableObject {
     @Published var settings = AppSettings() {
         didSet {
             guard settings != oldValue else { return }
+            // The AI key can't be the dictation key; choosing it for
+            // dictation turns the AI key off.
+            if settings.aiKey == settings.dictationKey {
+                settings.aiKey = nil
+            }
             settingsStorageService.save(settings)
             hotkeyService.dictationKey = settings.dictationKey
+            hotkeyService.aiKey = settings.aiKey
+            updateKeyInterception()
             floatingIndicatorController.placement = settings.indicatorPosition
             if settings.indicatorAppearance != oldValue.indicatorAppearance {
                 updateFloatingIndicator()
@@ -111,7 +121,14 @@ final class AppState: ObservableObject {
 
     private let audioRecorder = AudioRecorderService()
     private let hotkeyService = HotkeyService()
-    private var keyGesture = DictationKeyGesture()
+    /// Each held key's presses, read the same way.
+    private var keyGestures: [HeldKeyRole: DictationKeyGesture] = [:]
+    /// The key the recording, or the last one, was made with: with the AI
+    /// key, what's said is a request to the model rather than text to paste.
+    private var recordingRole = HeldKeyRole.dictation
+    /// Return was pressed during the dictation: its text is sent with a
+    /// Return once pasted.
+    private var sendsAfterPaste = false
     private var secondPressTimeout: Task<Void, Never>?
     /// Runs for the length of a hands-free recording.
     private var handsFreeLimit: Task<Void, Never>?
@@ -139,6 +156,8 @@ final class AppState: ObservableObject {
     /// the history goes.
     private var lastActiveApplication = NSWorkspace.shared.frontmostApplication
     private var applicationActivation: AnyCancellable?
+    /// Puts back what a dictation changed, if the app quits during one.
+    private var termination: AnyCancellable?
     private var audioInputStall: AnyCancellable?
     /// Set once a microphone call has hung; see AudioInputStall.
     private var needsRestart = false
@@ -147,36 +166,39 @@ final class AppState: ObservableObject {
     /// Decodes the last seconds over and over for the live words, for the
     /// models that don't stream.
     private var livePreviewTask: Task<Void, Never>?
-    /// A preview decode covers at most this much of the end of the
-    /// recording, so it takes the same time however long the dictation runs.
-    private static let livePreviewWindow: TimeInterval = 8
-    /// Pause between two preview decodes; one never starts before the last
-    /// has finished. GigaAM decodes its whole 25 s window however short the
-    /// audio, so it previews half as often.
-    private static func livePreviewInterval(for model: TranscriptionModel) -> Duration {
-        model.engine == .gigaAM ? .milliseconds(900) : .milliseconds(450)
-    }
-    /// Silence this long ends a phrase: its words are kept, and the next
-    /// decodes start after it.
-    private static let livePreviewPause: TimeInterval = 0.7
-    /// Kept words beyond these are past the line's start; dropping them
-    /// keeps the joins short however long the dictation runs.
-    private static let livePreviewKeptWords = 40
+    /// The shortest pause between two preview decodes. The pause is as long
+    /// as the last decode took, so the model works at most half the time
+    /// whatever the Mac or the model: Parakeet decodes the window in about
+    /// 50 ms on an M5 and updates the line several times a second, while
+    /// GigaAM, which always decodes a 25 s window, and slower Macs wait
+    /// longer.
+    private static let livePreviewMinimumPause: Duration = .milliseconds(80)
+    /// The pause while there's nothing to decode: speech is caught within a
+    /// tenth of a second, and a wake-up in silence only measures the level
+    /// of the last moment.
+    private static let livePreviewIdlePause: Duration = .milliseconds(100)
     /// Processing of the last dictation, or the stream shutdown of a cancelled
     /// one. The next dictation's stream waits for it: the stream and the final
     /// decode share one WhisperKit pipeline.
     private var dictationTask: Task<Void, Never>?
     /// Set once the text is on its way into the app; from then on Escape
-    /// can't cancel the dictation.
+    /// can't cancel the dictation, nor Return send it.
     private var isDeliveringTranscript = false {
         didSet {
-            updateEscapeInterception()
+            updateKeyInterception()
         }
     }
     /// The start cue plays through the speakers and reaches the microphone;
     /// until its loud part ends the indicator would show it as speech.
     private static let startCueMaskDuration: Duration = .milliseconds(450)
     private var startCueMaskEnd: ContinuousClock.Instant?
+    private let volumeDucker = OutputVolumeDucker()
+    /// Waits for the start cue before turning the other sound down, so the
+    /// cue is heard at full volume.
+    private var duckingTask: Task<Void, Never>?
+    private static let duckFadeDuration: Duration = .milliseconds(300)
+    /// Shorter: the stop cue plays as the sound comes back.
+    private static let restoreFadeDuration: Duration = .milliseconds(150)
     /// Smoothed microphone level; goes straight to the indicator, bypassing
     /// the status update path because it changes at buffer rate.
     private var audioLevel: Double = 0 {
@@ -199,6 +221,9 @@ final class AppState: ObservableObject {
             .compactMap { $0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication }
             .filter { $0.bundleIdentifier != Bundle.main.bundleIdentifier }
             .sink { [weak self] in self?.lastActiveApplication = $0 }
+        termination = NotificationCenter.default
+            .publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in self?.volumeDucker.restoreNow() }
         floatingIndicatorController.placement = settings.indicatorPosition
         hasCompletedOnboarding = settingsStorageService.hasCompletedOnboarding()
         audioRecorder.onLevelChanged = { [weak self] level, bands in
@@ -282,9 +307,12 @@ final class AppState: ObservableObject {
         modelStorageStates[model] ?? .notDownloaded
     }
 
-    func startDictation() {
+    /// `role` is the key that started it.
+    func startDictation(for role: HeldKeyRole = .dictation) {
         // Not while ⌃⌥V is pasting: its ⌘V would land in the dictation.
         guard canStartRecording, !isPasting else { return }
+        recordingRole = role
+        sendsAfterPaste = false
 
         lastErrorMessage = nil
         audioLevel = 0
@@ -295,21 +323,40 @@ final class AppState: ObservableObject {
         // Not connected right now: the system's microphone takes over.
         let microphone = microphones.first { $0.uid == settings.microphoneUID }?.id
 
-        do {
-            try audioRecorder.startRecording(inputDeviceID: microphone)
-            timing.mark("audio recording started")
-        } catch {
-            showError(error)
-            return
-        }
-
         dictationTargetApplication = NSWorkspace.shared.frontmostApplication
         // An earlier delivery may still be finishing if something else moved
         // the status on meanwhile.
         isDeliveringTranscript = false
+        // The indicator shows at once, while the microphone opens, which for
+        // a Bluetooth headset can take seconds; the start cue says when it's
+        // open.
         status = .recording
-        playFeedback(.recordingStarted)
-        startCueMaskEnd = settings.playsSounds ? .now + Self.startCueMaskDuration : nil
+        startCueMaskEnd = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await audioRecorder.startRecording(inputDeviceID: microphone)
+            } catch AudioRecorderService.AudioRecorderError.stoppedWhileStarting {
+                // Released or cancelled before the microphone was open.
+                return
+            } catch {
+                timing.mark("audio recording failed")
+                if status == .recording {
+                    cancelDictation()
+                    showError(error)
+                }
+                return
+            }
+            timing.mark("audio recording started")
+            // Ended some other way while the microphone opened.
+            guard status == .recording else {
+                _ = audioRecorder.stopRecording()
+                return
+            }
+            playFeedback(.recordingStarted)
+            startCueMaskEnd = settings.playsSounds ? .now + Self.startCueMaskDuration : nil
+            lowerOtherAudio()
+        }
 
         streamingTranscriptionTask?.cancel()
         let previousDictation = dictationTask
@@ -356,48 +403,29 @@ final class AppState: ObservableObject {
         livePreviewTask = Task { [weak self] in
             // The previous dictation's final decode uses the same model.
             await previousDictation?.value
-            /// Words of the phrases before the last pause.
-            var kept = ""
-            /// Words of the phrase being spoken, and where it starts.
-            var phrase = ""
-            var phraseStart: TimeInterval = 0
-            /// Whether there's speech the last decode hasn't heard.
-            var hasNewSpeech = false
+            var phrases = LivePreviewPhrases()
+            var pause = Self.livePreviewMinimumPause
 
             while !Task.isCancelled {
-                try? await Task.sleep(for: Self.livePreviewInterval(for: model))
+                try? await Task.sleep(for: pause)
                 // A new profile mid-recording unloads this model; turning the
                 // words off stops them.
                 guard let self, !Task.isCancelled, status == .recording,
                       settings.showsLivePreview, settings.profile.model == model
                 else { return }
-                let (audio, end) = await audioRecorder.recordedAudio(from: phraseStart, atMost: Self.livePreviewWindow)
-                // Audio shorter than a pause, as just after one, counts as a
-                // pause unless it holds speech.
-                let isPaused = !audio.suffix(from: audio.duration - Self.livePreviewPause).containsLikelySpeech
-
-                if isPaused, !hasNewSpeech {
-                    // Silence since the last decode: the phrase is done.
-                    if !phrase.isEmpty {
-                        kept = TranscriptText.words(in: TranscriptText.joined(prefix: kept, continuation: phrase))
-                            .suffix(Self.livePreviewKeptWords)
-                            .joined(separator: " ")
-                        phrase = ""
-                    }
-                    phraseStart = end
+                let (audio, end) = await audioRecorder.recordedAudio(from: phrases.phraseStart, atMost: LivePreviewPhrases.window)
+                guard case .decode(let dropsFirstWord) = phrases.step(for: audio, endingAt: end) else {
+                    pause = Self.livePreviewIdlePause
                     continue
                 }
-                hasNewSpeech = !isPaused
+
+                let decodeStart = ContinuousClock.now
                 let text = await transcriptionService.previewTranscript(
-                    of: audio,
-                    // A window cut out of a longer phrase may start mid-word.
-                    dropsFirstWord: end - audio.duration > phraseStart + 0.05,
-                    language: language,
-                    model: model
+                    of: audio, dropsFirstWord: dropsFirstWord, language: language, model: model
                 )
+                pause = max(Self.livePreviewMinimumPause, decodeStart.duration(to: .now))
                 guard !Task.isCancelled, let text, !text.isEmpty else { continue }
-                phrase = text
-                floatingIndicatorController.setPreviewText(TranscriptText.joined(prefix: kept, continuation: phrase))
+                floatingIndicatorController.setPreviewText(phrases.heard(text))
             }
         }
     }
@@ -439,6 +467,16 @@ final class AppState: ObservableObject {
         status = .ready
     }
 
+    /// Return during a dictation: finishes the recording, if it's still
+    /// going, and presses Return after the paste, as when sending a message.
+    func sendDictation() {
+        guard status == .recording || status == .transcribing else { return }
+        sendsAfterPaste = true
+        if status == .recording {
+            finishDictation()
+        }
+    }
+
     func finishDictation() {
         guard canStopRecording else { return }
 
@@ -451,9 +489,11 @@ final class AppState: ObservableObject {
         playFeedback(.recordingStopped)
 
         // Taken now: after the awaits below the slot may already hold the
-        // next dictation's stream.
+        // next dictation's stream, and the next recording may be the other
+        // kind.
         let streamingTask = streamingTranscriptionTask
         streamingTranscriptionTask = nil
+        let asksAI = recordingRole == .ai
 
         dictationTask = Task {
             let timing = DictationTiming()
@@ -487,6 +527,10 @@ final class AppState: ObservableObject {
             )
             timing.mark("final transcript ready chars=\(rawTranscript.count)")
             if isCancelled() { return }
+            if asksAI {
+                await answer(rawTranscript, timing: timing)
+                return
+            }
 
             // A dictation of nothing but a command: a snippet, pasted as
             // written, or «отмени». Before the cleanup, which could reword it.
@@ -523,6 +567,53 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Hands what was said with the AI key to the model, with the text
+    /// selected in the app, and pastes the answer over the selection, or at
+    /// the cursor when nothing was selected, with the text before it for
+    /// context.
+    private func answer(_ rawTranscript: String, timing: DictationTiming) async {
+        let instruction = TranscriptText.clean(rawTranscript)
+        guard !instruction.isEmpty else {
+            status = .ready
+            timing.finish("empty request")
+            return
+        }
+
+        let application = dictationTargetApplication
+        let selection = await textInserter.selectedText(in: application)
+        let context = selection == nil
+            ? FocusedText.read(in: application, beforeLength: AssistantPrompt.contextLength)?.before
+            : nil
+        timing.mark("ai request chars=\(instruction.count) selection=\(selection?.count ?? 0) context=\(context?.count ?? 0)")
+
+        let answer: String
+        do {
+            answer = try await transcriptCleanupService.assist(
+                AssistantPrompt.Request(instruction: instruction, selection: selection, context: context),
+                localModel: settings.cleanupModel,
+                external: externalLLMConfiguration
+            )
+        } catch {
+            guard !Task.isCancelled else { return }
+            showError(AIRequestFailure(underlying: error))
+            timing.finish("ai failed error=\(error)")
+            return
+        }
+        timing.mark("ai answered chars=\(answer.count)")
+        guard !Task.isCancelled else {
+            timing.finish("cancelled")
+            return
+        }
+        // As the model wrote it: over the selection, or with only the spaces
+        // fitted at the cursor.
+        await deliver(AssistantPrompt.fitted(answer, to: selection), fitting: selection == nil ? .spacesOnly : .none, timing: timing)
+        // Taking a rewrite back by voice would delete it without bringing the
+        // selection back; ⌘Z in the app does both.
+        if selection != nil {
+            textInserter.forgetLastInsertion()
+        }
+    }
+
     /// Pastes or copies a dictation's text, and keeps it for ⌃⌥V and the
     /// history.
     private func deliver(_ transcript: String, fitting: TextInserter.Fitting, timing: DictationTiming) async {
@@ -546,9 +637,10 @@ final class AppState: ObservableObject {
                     into: dictationTargetApplication,
                     restoreClipboard: settings.restoreClipboard,
                     fitting: fitting,
-                    keptSpellings: keptSpellings
+                    keptSpellings: keptSpellings,
+                    pressesReturn: sendsAfterPaste
                 )
-                timing.mark("paste completed")
+                timing.mark(sendsAfterPaste ? "paste and return completed" : "paste completed")
             } catch {
                 pasteError = error
             }
@@ -820,6 +912,17 @@ final class AppState: ObservableObject {
         externalLLMAPIKey = storedExternalLLMAPIKey
     }
 
+    /// The model the AI key asks, for the settings: the external one when
+    /// it's connected, which then gets the text, or the one on this Mac.
+    var aiModelDescription: String {
+        let external = externalLLMConfiguration
+        guard external.isConnected else {
+            return "\(settings.cleanupModel.rawValue) on this Mac"
+        }
+        let place = external.settings.isLocal ? "on this Mac" : "\(external.provider.rawValue), in the cloud"
+        return "\(external.settings.model), \(place)"
+    }
+
     /// What a dictation sends to the external cleanup model. Snippets stay
     /// out of it: they hold addresses and phone numbers.
     var externalLLMConfiguration: ExternalLLMConfiguration {
@@ -973,6 +1076,22 @@ final class AppState: ObservableObject {
         refreshLaunchAtLoginStatus()
     }
 
+    private func lowerOtherAudio() {
+        guard let fraction = settings.otherAudioWhileRecording.volumeFraction else { return }
+        let delay = startCueMaskEnd.map { ContinuousClock.now.duration(to: $0) } ?? .zero
+        duckingTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, status == .recording else { return }
+            volumeDucker.duck(to: fraction, over: Self.duckFadeDuration)
+        }
+    }
+
+    private func restoreOtherAudio() {
+        duckingTask?.cancel()
+        duckingTask = nil
+        volumeDucker.restore(over: Self.restoreFadeDuration)
+    }
+
     /// Lets the volume be judged by ear from Settings.
     func previewFeedbackSound(_ sound: FeedbackSound = .recordingStarted) {
         playFeedback(sound)
@@ -1008,19 +1127,25 @@ final class AppState: ObservableObject {
         }
 
         hotkeyService.dictationKey = settings.dictationKey
+        hotkeyService.aiKey = settings.aiKey
 
-        hotkeyService.onKeyDown = { [weak self] time in
-            guard let self else { return }
-            perform(keyGesture.press(at: time, isRecording: status == .recording))
+        // Each key leaves alone a recording the other one started.
+        hotkeyService.onKeyDown = { [weak self] role, time in
+            guard let self, !(status == .recording && recordingRole != role) else { return }
+            perform(keyGestures[role, default: DictationKeyGesture()].press(at: time, isRecording: status == .recording), for: role)
         }
 
-        hotkeyService.onKeyUp = { [weak self] time in
-            guard let self else { return }
-            perform(keyGesture.release(at: time, allowsHandsFree: settings.handsFreeByDoublePress))
+        hotkeyService.onKeyUp = { [weak self] role, time in
+            guard let self, !(status == .recording && recordingRole != role) else { return }
+            let allowsHandsFree = settings.handsFreeByDoublePress
+            perform(keyGestures[role, default: DictationKeyGesture()].release(at: time, allowsHandsFree: allowsHandsFree), for: role)
         }
 
-        hotkeyService.onEscape = { [weak self] in
-            self?.cancelDictation()
+        hotkeyService.onInterceptedKey = { [weak self] key in
+            switch key {
+            case .escape: self?.cancelDictation()
+            case .returnKey: self?.sendDictation()
+            }
         }
 
         hotkeyService.onHotKey = { [weak self] key in
@@ -1035,9 +1160,9 @@ final class AppState: ObservableObject {
             textInserter.forgetLastInsertion()
             // Fn is no modifier in shortcuts. Only a recording counts, not an
             // earlier dictation still being processed.
-            if settings.dictationKey != .fn && status == .recording {
-                perform(keyGesture.interrupted())
-            }
+            let key = recordingRole == .ai ? settings.aiKey : settings.dictationKey
+            guard status == .recording, key != .fn else { return }
+            perform(keyGestures[recordingRole, default: DictationKeyGesture()].interrupted(), for: recordingRole)
         }
 
         do {
@@ -1052,7 +1177,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func perform(_ step: DictationKeyGesture.Step) {
+    /// `role` is the key the step comes from.
+    private func perform(_ step: DictationKeyGesture.Step, for role: HeldKeyRole) {
         // Keeps the timeout running: `.none` also answers keys typed while
         // it waits, and once it isn't waiting the timeout does nothing.
         guard step != .none else { return }
@@ -1062,7 +1188,7 @@ final class AppState: ObservableObject {
         case .none:
             break
         case .start:
-            startDictation()
+            startDictation(for: role)
         case .finish:
             finishDictation()
         case .cancel:
@@ -1078,7 +1204,7 @@ final class AppState: ObservableObject {
             secondPressTimeout = Task { [weak self] in
                 try? await Task.sleep(for: DictationKeyGesture.secondPressWindow)
                 guard !Task.isCancelled, let self else { return }
-                perform(keyGesture.secondPressTimedOut())
+                perform(keyGestures[role, default: DictationKeyGesture()].secondPressTimedOut(), for: role)
             }
         }
     }
@@ -1183,6 +1309,7 @@ final class AppState: ObservableObject {
     private func restart() {
         needsRestart = false
         textInserter.restoreClipboard()
+        volumeDucker.restoreNow()
         UserDefaults.standard.set(true, forKey: Self.restartedAfterAudioStallKey)
 
         // A copy opened while this one still runs gets a Dock icon of its
@@ -1229,9 +1356,15 @@ final class AppState: ObservableObject {
         status = .error
     }
 
-    private func updateEscapeInterception() {
-        hotkeyService.interceptsEscape = (status == .recording || status == .transcribing)
-            && !isDeliveringTranscript
+    private func updateKeyInterception() {
+        let isActive = (status == .recording || status == .transcribing) && !isDeliveringTranscript
+        var keys: Set<InterceptedKey> = isActive ? [.escape] : []
+        // Not while the AI answers: that can take a minute, and the user
+        // goes on typing elsewhere meanwhile.
+        if isActive && recordingRole == .dictation && settings.returnSends && settings.autoPaste {
+            keys.insert(.returnKey)
+        }
+        hotkeyService.interceptedKeys = keys
     }
 
     private func updateFloatingIndicator() {
@@ -1351,4 +1484,14 @@ private final class DictationTiming {
 
 nonisolated private func formattedSeconds(_ seconds: TimeInterval) -> String {
     String(format: "%.3f", seconds)
+}
+
+/// A request made with the AI key that the model didn't answer.
+struct AIRequestFailure: LocalizedError {
+    let underlying: Error
+
+    var errorDescription: String? {
+        let reason = (underlying as? LocalizedError)?.errorDescription ?? String(describing: underlying)
+        return "The AI model didn't answer: \(reason)"
+    }
 }

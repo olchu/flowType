@@ -41,6 +41,26 @@ nonisolated enum AudioInputStall {
         return try result.get()
     }
 
+    /// `run` without holding up the caller: the wait happens on a thread of
+    /// its own, so the main thread keeps drawing while a microphone opens.
+    static func run<T>(
+        _ work: @escaping @Sendable () throws -> T,
+        discardingLateResult discard: (@Sendable (T) -> Void)? = nil
+    ) async throws -> T {
+        let box = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UncheckedBox<T>, Swift.Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { UncheckedBox(value: try run(work, discardingLateResult: discard)) })
+            }
+        }
+        return box.value
+    }
+
+    /// Hands a result that isn't Sendable from the waiting thread to the
+    /// caller, which alone uses it from then on.
+    private struct UncheckedBox<T>: @unchecked Sendable {
+        let value: T
+    }
+
     private final class Call<T>: @unchecked Sendable {
         private let lock = NSLock()
         private let finished = DispatchSemaphore(value: 0)

@@ -11,7 +11,7 @@ actor TranscriptCleanupService {
         let decision: String
     }
 
-    private let localLLM = EmbeddedLocalLLMTranscriptCorrector()
+    private let localLLM = EmbeddedLocalLLM()
 
     func prewarmLocalLLM(model: CleanupLLMModel) async throws {
         try await localLLM.prewarm(model: model)
@@ -44,6 +44,38 @@ actor TranscriptCleanupService {
             }
         }
         return Result(text: rules.apply(to: result.text), decision: result.decision)
+    }
+
+    /// The answer to a request made with the AI key: from the external model
+    /// when one is connected, otherwise from the one on this Mac. A local
+    /// model that isn't loaded starts loading, and the request asks to try
+    /// again in a minute.
+    func assist(
+        _ request: AssistantPrompt.Request,
+        localModel: CleanupLLMModel,
+        external: ExternalLLMConfiguration
+    ) async throws -> String {
+        let message = AssistantPrompt.message(for: request)
+        let response = if external.isConnected {
+            try await ExternalLLMClient.complete(
+                system: AssistantPrompt.instructions,
+                messages: [ExternalLLMClient.Message(role: .user, content: message)],
+                maxTokens: AssistantPrompt.maximumResponseTokens,
+                configuration: external,
+                // Writing takes longer than proofreading.
+                timeout: external.settings.isLocal ? .seconds(120) : .seconds(60)
+            )
+        } else {
+            try await localLLM.respond(
+                to: message,
+                instructions: AssistantPrompt.instructions,
+                model: localModel,
+                maxTokens: AssistantPrompt.maximumResponseTokens
+            )
+        }
+        let text = AssistantPrompt.cleanedResponse(response)
+        guard !text.isEmpty else { throw ExternalLLMClient.Failure.emptyResponse }
+        return text
     }
 
     /// The external model's answer to a short dictation, and how long it
@@ -273,10 +305,18 @@ private extension CleanupLLMModel {
     }
 }
 
-private actor EmbeddedLocalLLMTranscriptCorrector {
-    enum CorrectionError: Error {
-        case modelLoading
-        case emptyResponse
+/// A language model on this Mac, kept loaded between calls: it cleans up
+/// dictations and answers the AI key.
+private actor EmbeddedLocalLLM {
+    enum CorrectionError: LocalizedError {
+        case modelLoading(CleanupLLMModel)
+
+        var errorDescription: String? {
+            switch self {
+            case .modelLoading(let model):
+                "\(model.rawValue) is loading on this Mac, and downloads the first time. Try again in a minute, or connect an External LLM under Transcription."
+            }
+        }
     }
 
     private var loadedModel: CleanupLLMModel?
@@ -288,25 +328,38 @@ private actor EmbeddedLocalLLMTranscriptCorrector {
     }
 
     func correct(transcript: String, model: CleanupLLMModel) async throws -> String {
-        // Never hold a dictation hostage to a model download or load; the
-        // rule-based text is pasted and the model is ready next time.
-        guard let container, loadedModel == model else {
-            Task { _ = try? await loadedContainer(for: model) }
-            throw CorrectionError.modelLoading
-        }
-
-        let response = try await Self.respond(
-            to: transcript,
-            with: container,
+        let response = try await respond(
+            to: CleanupPrompt.wrapped(transcript),
+            instructions: CleanupPrompt.localInstructions,
+            history: Self.examples,
+            model: model,
             maxTokens: CleanupPrompt.maximumResponseTokens(for: transcript)
         )
         let corrected = CleanupPrompt.cleanedResponse(response)
 
         guard !corrected.isEmpty else {
-            throw CorrectionError.emptyResponse
+            throw ExternalLLMClient.Failure.emptyResponse
         }
 
         return corrected
+    }
+
+    /// The model's answer to `message`. A model that isn't loaded starts
+    /// loading, downloading it the first time, and the request fails at
+    /// once rather than wait minutes for it: a dictation is never held
+    /// hostage to a download, and the model is ready next time.
+    func respond(
+        to message: String,
+        instructions: String,
+        history: [Chat.Message] = [],
+        model: CleanupLLMModel,
+        maxTokens: Int
+    ) async throws -> String {
+        guard let container, loadedModel == model else {
+            Task { _ = try? await loadedContainer(for: model) }
+            throw CorrectionError.modelLoading(model)
+        }
+        return try await Self.respond(to: message, with: container, instructions: instructions, history: history, maxTokens: maxTokens)
     }
 
     private func loadedContainer(for model: CleanupLLMModel) async throws -> ModelContainer {
@@ -328,7 +381,13 @@ private actor EmbeddedLocalLLMTranscriptCorrector {
             // The first generation compiles the Metal kernels, which took
             // ~4 s on the first dictation after launch. Pay it here, before
             // the model is marked ready, so no dictation waits for it.
-            _ = try? await Self.respond(to: "проверка связи", with: loaded, maxTokens: 4)
+            _ = try? await Self.respond(
+                to: CleanupPrompt.wrapped("проверка связи"),
+                with: loaded,
+                instructions: CleanupPrompt.localInstructions,
+                history: Self.examples,
+                maxTokens: 4
+            )
             // A newer selection may have replaced this load meanwhile.
             guard loadTask?.model == model else { return loaded }
             container = loaded
@@ -344,8 +403,10 @@ private actor EmbeddedLocalLLMTranscriptCorrector {
     }
 
     private static func respond(
-        to transcript: String,
+        to message: String,
         with container: ModelContainer,
+        instructions: String,
+        history: [Chat.Message],
         maxTokens: Int
     ) async throws -> String {
         // A fresh session per call. ChatSession keeps the whole conversation,
@@ -353,8 +414,8 @@ private actor EmbeddedLocalLLMTranscriptCorrector {
         // text leaked into new corrections and each call got slower.
         let session = ChatSession(
             container,
-            instructions: CleanupPrompt.localInstructions,
-            history: examples,
+            instructions: instructions,
+            history: history,
             generateParameters: GenerateParameters(
                 maxTokens: maxTokens,
                 temperature: 0,
@@ -367,7 +428,7 @@ private actor EmbeddedLocalLLMTranscriptCorrector {
             // hidden reasoning block before the answer.
             additionalContext: ["enable_thinking": false]
         )
-        return try await session.respond(to: CleanupPrompt.wrapped(transcript))
+        return try await session.respond(to: message)
     }
 
     private static func loadContainer(_ configuration: ModelConfiguration) async throws -> ModelContainer {

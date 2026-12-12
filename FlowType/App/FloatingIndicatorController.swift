@@ -169,6 +169,11 @@ final class FloatingIndicatorController {
         let startsNewPresentation = !panel.isVisible
 
         model.show(content, appearance: appearance, startsNewPresentation: startsNewPresentation)
+        let smokeColors = appearance.style.usesAuroraPalette ? appearance.auroraPalette.swatchColors : nil
+        // Published: assigning the same colours would redraw the words.
+        if preview.smokeColors != smokeColors {
+            preview.smokeColors = smokeColors
+        }
 
         position(panel)
         positionPreview()
@@ -288,10 +293,15 @@ extension FloatingIndicatorController {
         let reach = model.style.drawingHalfHeight + 4
         let isAbove = centre.y < screen?.frame.midY ?? .infinity
         var x = centre.x - size.width / 2
+        // The line itself stays on screen; the room beside it, for the
+        // words coming and going, may hang off.
         if let visible = screen?.visibleFrame {
-            x = min(max(x, visible.minX), visible.maxX - size.width)
+            let room = (size.width - LivePreviewView.widestLine) / 2
+            x = min(max(x, visible.minX - room), visible.maxX - size.width + room)
         }
-        let y = isAbove ? centre.y + reach : centre.y - reach - size.height
+        // The words run along the panel's bottom strip; the room above it
+        // is for the Aurora's smoke.
+        let y = isAbove ? centre.y + reach : centre.y - reach - LivePreviewView.lineAreaHeight
         previewPanel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 }

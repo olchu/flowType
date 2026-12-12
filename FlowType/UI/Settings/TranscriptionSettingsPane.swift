@@ -68,7 +68,8 @@ struct TranscriptionSettingsPane: View {
                 }
             }
 
-            if appState.settings.cleanupMode == .externalLLM {
+            // The AI key uses it too.
+            if appState.settings.cleanupMode == .externalLLM || appState.settings.aiKey != nil {
                 externalLLMSection
             }
         }

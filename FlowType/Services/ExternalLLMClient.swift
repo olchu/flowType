@@ -9,6 +9,24 @@ nonisolated struct ExternalLLMConfiguration: Sendable, Equatable {
     var vocabulary: [String]
 
     var provider: ExternalLLMProvider { settings.provider }
+
+    /// What a request is missing: a server, a model or, where the provider
+    /// wants one, a key. Nil when it has all it needs.
+    var missingRequirement: ExternalLLMClient.Failure? {
+        if settings.host == nil { return .invalidURL }
+        if settings.model.trimmingCharacters(in: .whitespaces).isEmpty { return .missingModel }
+        if lacksAPIKey { return .missingAPIKey }
+        return nil
+    }
+
+    /// The provider wants a key and there is none.
+    var lacksAPIKey: Bool {
+        provider.requiresAPIKey && apiKey.isEmpty
+    }
+
+    var isConnected: Bool {
+        missingRequirement == nil
+    }
 }
 
 /// Talks to the OpenAI chat completions API, which OpenAI, Gemini, Groq,
@@ -50,17 +68,17 @@ nonisolated enum ExternalLLMClient {
         settings.isLocal ? .seconds(30) : .seconds(8)
     }
 
-    /// The model's answer to `messages` after the `system` prompt.
+    /// The model's answer to `messages` after the `system` prompt, within
+    /// `timeout`, or a dictation's cleanup timeout.
     static func complete(
         system: String,
         messages: [Message],
         maxTokens: Int,
-        configuration: ExternalLLMConfiguration
+        configuration: ExternalLLMConfiguration,
+        timeout: Duration? = nil
     ) async throws -> String {
-        guard configuration.settings.host != nil else { throw Failure.invalidURL }
-        guard !configuration.settings.model.trimmingCharacters(in: .whitespaces).isEmpty else { throw Failure.missingModel }
-        try validateKey(configuration)
-        return try await withDeadline(timeout(for: configuration.settings)) {
+        if let missing = configuration.missingRequirement { throw missing }
+        return try await withDeadline(timeout ?? Self.timeout(for: configuration.settings)) {
             if configuration.provider.usesAnthropicAPI {
                 try await anthropicCompletion(system: system, messages: messages, maxTokens: maxTokens, configuration: configuration)
             } else {
@@ -71,7 +89,7 @@ nonisolated enum ExternalLLMClient {
 
     /// The models the server offers, for choosing one.
     static func models(configuration: ExternalLLMConfiguration) async throws -> [String] {
-        try validateKey(configuration)
+        if configuration.lacksAPIKey { throw Failure.missingAPIKey }
         return try await withDeadline(.seconds(10)) {
             // Anthropic hands out 20 at a time unless asked for more.
             let path = configuration.provider.usesAnthropicAPI ? "models?limit=1000" : "models"
@@ -81,12 +99,6 @@ nonisolated enum ExternalLLMClient {
             let models = (json["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
             // Gemini lists "models/gemini-…" but takes the bare name.
             return models.map { $0.hasPrefix("models/") ? String($0.dropFirst("models/".count)) : $0 }.sorted()
-        }
-    }
-
-    private static func validateKey(_ configuration: ExternalLLMConfiguration) throws {
-        if configuration.provider.requiresAPIKey && configuration.apiKey.isEmpty {
-            throw Failure.missingAPIKey
         }
     }
 
@@ -187,8 +199,14 @@ nonisolated enum ExternalLLMClient {
         return json
     }
 
-    /// No cache, no cookies: dictations aren't kept anywhere on the way.
-    private static let session = URLSession(configuration: .ephemeral)
+    /// No cache, no cookies: dictations aren't kept anywhere on the way. The
+    /// deadlines are `complete`'s; URLSession's own would cut a long answer
+    /// at a minute, as nothing arrives until it is written.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 300
+        return URLSession(configuration: configuration)
+    }()
 
     private static func withDeadline<T: Sendable>(
         _ timeout: Duration, _ operation: @escaping @Sendable () async throws -> T

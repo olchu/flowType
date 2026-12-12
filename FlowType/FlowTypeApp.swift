@@ -111,10 +111,46 @@ private struct WindowRouter: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    #if DEBUG
+    private static var demoIndicator: FloatingIndicatorController?
+
+    /// `--demo-words`: the words of `text` arrive one by one next to the
+    /// Aurora, as if spoken, then the line leaves as at the end of a
+    /// dictation and the app quits.
+    @MainActor
+    private static func playDemoWords(_ text: String) {
+        let indicator = FloatingIndicatorController()
+        demoIndicator = indicator
+        let appearance = IndicatorAppearance(style: .aurora, waveColor: .blue, auroraPalette: .nebula)
+        _ = indicator.beginPositioning(appearance: appearance, showsWords: true)
+        Task {
+            indicator.setPreviewText("")
+            try? await Task.sleep(for: .seconds(1))
+            let words = text.split(separator: " ")
+            for count in words.indices.map({ $0 + 1 }) {
+                indicator.setPreviewText(words.prefix(count).joined(separator: " "))
+                try? await Task.sleep(for: .milliseconds(LaunchArguments.demoInterval))
+            }
+            try? await Task.sleep(for: .seconds(1))
+            _ = indicator.endPositioning(keeps: false)
+            indicator.update(for: .ready, isModelLoading: false, appearance: appearance)
+            try? await Task.sleep(for: .seconds(2))
+            NSApplication.shared.terminate(nil)
+        }
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let appearance = LaunchArguments.appearance {
             NSApp.appearance = appearance
         }
+
+        #if DEBUG
+        if let text = LaunchArguments.demoWords {
+            Self.playDemoWords(text)
+            return
+        }
+        #endif
 
         if let styleName = LaunchArguments.recordedIndicator {
             let output = URL(filePath: LaunchArguments.recordOutput)
@@ -129,6 +165,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 fputs("Could not record the indicator: \(error.localizedDescription)\n", stderr)
                 exit(EXIT_FAILURE)
+            }
+            return
+        }
+
+        if let request = LaunchArguments.aiRequest {
+            Task {
+                let settings = SettingsStorageService().load()
+                let service = TranscriptCleanupService()
+                let external = AppState.externalLLMConfiguration(
+                    settings, apiKey: AppState.externalLLMAPIKey(for: settings.externalLLM.provider)
+                )
+                // The AI key doesn't wait for the model on this Mac; this does.
+                if !external.isConnected {
+                    try? await service.prewarmLocalLLM(model: Self.cleanupModelArgument)
+                }
+                let start = ContinuousClock.now
+                do {
+                    let answer = try await service.assist(
+                        AssistantPrompt.Request(instruction: request, selection: LaunchArguments.aiSelection),
+                        localModel: Self.cleanupModelArgument,
+                        external: external
+                    )
+                    print(answer)
+                    print("ai=\(start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds])))")
+                    NSApplication.shared.terminate(nil)
+                } catch {
+                    fputs("\(AIRequestFailure(underlying: error).localizedDescription)\n", stderr)
+                    exit(EXIT_FAILURE)
+                }
             }
             return
         }

@@ -35,7 +35,8 @@ final class TextInserter {
         into application: NSRunningApplication?,
         restoreClipboard: Bool,
         fitting: Fitting,
-        keptSpellings: [String] = []
+        keptSpellings: [String] = [],
+        pressesReturn: Bool = false
     ) async throws {
         // Fitted once the app is in front, so its focused field is the one
         // the text goes into.
@@ -50,7 +51,30 @@ final class TextInserter {
             fitted = InsertionFitting.fit(text, before: before, after: focused?.after, keepsWording: keepsWording)
         }
         try await pasteService.pasteText(fitted, restoreClipboard: restoreClipboard, into: application)
+        guard !pressesReturn else {
+            // Sent: the text has left the field, and the next dictation
+            // starts a new message.
+            lastInsertion = nil
+            try await pasteService.pressReturnAfterPaste()
+            return
+        }
         lastInsertion = Insertion(text: fitted, processID: application?.processIdentifier, element: focused?.element, time: .now)
+    }
+
+    /// The text selected in the focused field of `application`; nil when
+    /// nothing is. Where Accessibility doesn't tell the text, as in many
+    /// Electron apps, or tells it empty while a range is selected, the app
+    /// is asked with ⌘C. A field that tells an empty selection isn't: some
+    /// editors copy the whole line when nothing is selected.
+    func selectedText(in application: NSRunningApplication?) async -> String? {
+        let element = AXUIElement.focused(in: application)
+        if let selected = element?.string(kAXSelectedTextAttribute), !selected.isEmpty {
+            return selected
+        }
+        if let range = element?.selectedRange, range.length <= 0 {
+            return nil
+        }
+        return await pasteService.copySelection(from: application)
     }
 
     func copy(_ text: String) {
