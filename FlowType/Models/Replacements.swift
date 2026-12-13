@@ -5,6 +5,19 @@ nonisolated struct WordReplacement: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var heard = ""
     var written = ""
+    /// Learned from the user's correction rather than typed in.
+    var isLearned = false
+}
+
+extension WordReplacement {
+    /// Entries saved before `isLearned` existed have none.
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        heard = try container.decode(String.self, forKey: .heard)
+        written = try container.decode(String.self, forKey: .written)
+        isLearned = try container.decodeIfPresent(Bool.self, forKey: .isLearned) ?? false
+    }
 }
 
 /// Text that a short spoken phrase stands for: "моя почта" → the address.

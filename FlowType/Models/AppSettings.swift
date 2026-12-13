@@ -248,6 +248,9 @@ struct AppSettings: Codable, Equatable {
     var writesSpokenPunctuation = true
     var endsWithoutFullStop = true
     var wordReplacements: [WordReplacement] = []
+    /// A misheard word the user corrects right after a dictation goes into
+    /// the dictionary.
+    var learnsFromCorrections = true
     /// Starts with a small letter after a word, adds the space between, and
     /// so on, from the text around the cursor.
     var fitsTextAroundCursor = true
@@ -322,6 +325,7 @@ struct AppSettings: Codable, Equatable {
         writesSpokenPunctuation = try container.decodeIfPresent(Bool.self, forKey: .writesSpokenPunctuation) ?? defaults.writesSpokenPunctuation
         endsWithoutFullStop = try container.decodeIfPresent(Bool.self, forKey: .endsWithoutFullStop) ?? defaults.endsWithoutFullStop
         wordReplacements = (try? container.decodeIfPresent([WordReplacement].self, forKey: .wordReplacements)) ?? defaults.wordReplacements
+        learnsFromCorrections = try container.decodeIfPresent(Bool.self, forKey: .learnsFromCorrections) ?? defaults.learnsFromCorrections
         fitsTextAroundCursor = try container.decodeIfPresent(Bool.self, forKey: .fitsTextAroundCursor) ?? defaults.fitsTextAroundCursor
         undoesByVoice = try container.decodeIfPresent(Bool.self, forKey: .undoesByVoice) ?? defaults.undoesByVoice
         keepsHistory = try container.decodeIfPresent(Bool.self, forKey: .keepsHistory) ?? defaults.keepsHistory

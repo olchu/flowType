@@ -84,6 +84,8 @@ The default mode, *Local rules*, is a set of fast built-in rules that remove rep
 
 The *Dictionary* holds words and names the recogniser gets wrong, written your way: “флоу тайп” becomes “Flow Type”. Case and “ё” don't matter, and the punctuation around the phrase stays.
 
+The dictionary also learns from your corrections. If you fix a misheard word or two right after a dictation, “клод” into “Claude” or “гитхаб” into “GitHub”, the pair goes into the dictionary, marked *Learned*, and a short note says so where the indicator appears. FlowType reads the field through Accessibility for up to two minutes after the paste and takes your edit once you're done with it: when you send or leave the field, dictate again, or stop typing for a few seconds. Only words that sound alike are learned, so changing “в среду” into “в четверг”, or one correctly spelled word into another, teaches it nothing, while writing a name in Latin letters, “курсор” into “Cursor”, does. You can turn this off under *Text Rules*.
+
 *Settings → Snippets* holds text that a short phrase stands for: say “моя почта” on its own, and your address is pasted exactly as written. A snippet can have several phrases (“моя почта”, “мой имейл”) and can also work inside a longer phrase. Snippets are kept in the Keychain.
 
 *Local LLM* applies the same rules and then runs a small language model on your Mac, built on [MLX](https://github.com/ml-explore/mlx-swift-lm), to fix punctuation and obvious recognition errors. If its edit adds or drops more than a stray word, FlowType throws it out and keeps the rule-based text.

@@ -229,6 +229,9 @@ final class AppState: ObservableObject {
             .compactMap { $0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication }
             .filter { $0.bundleIdentifier != Bundle.main.bundleIdentifier }
             .sink { [weak self] in self?.lastActiveApplication = $0 }
+        textInserter.onLearn = { [weak self] correction in
+            self?.learn(correction)
+        }
         termination = NotificationCenter.default
             .publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in self?.volumeDucker.restoreNow() }
@@ -572,7 +575,7 @@ final class AppState: ObservableObject {
             )
 
             if isCancelled() { return }
-            await deliver(transcript, fitting: settings.fitsTextAroundCursor ? .full : .none, timing: timing)
+            await deliver(transcript, fitting: settings.fitsTextAroundCursor ? .full : .none, learns: true, timing: timing)
         }
     }
 
@@ -625,7 +628,9 @@ final class AppState: ObservableObject {
 
     /// Pastes or copies a dictation's text, and keeps it for ⌃⌥V and the
     /// history.
-    private func deliver(_ transcript: String, fitting: TextInserter.Fitting, timing: DictationTiming) async {
+    /// `learns`: a dictation as said, whose correction may teach the
+    /// dictionary, not a snippet or an answer.
+    private func deliver(_ transcript: String, fitting: TextInserter.Fitting, learns: Bool = false, timing: DictationTiming) async {
         isDeliveringTranscript = true
         // Cleared on the way out, after the status has left .transcribing,
         // so Escape isn't intercepted again in between.
@@ -647,7 +652,8 @@ final class AppState: ObservableObject {
                     restoreClipboard: settings.restoreClipboard,
                     fitting: fitting,
                     keptSpellings: keptSpellings,
-                    pressesReturn: sendsAfterPaste
+                    pressesReturn: sendsAfterPaste,
+                    learnsFromCorrections: learns && settings.learnsFromCorrections
                 )
                 timing.mark(sendsAfterPaste ? "paste and return completed" : "paste completed")
             } catch {
@@ -1151,6 +1157,22 @@ final class AppState: ObservableObject {
         volumeDucker.restore(over: Self.restoreFadeDuration)
     }
 
+    /// Puts a correction into the dictionary. A correction of what the
+    /// dictionary itself wrote changes how it writes it; a phrase it already
+    /// writes the user's way is left alone.
+    private func learn(_ correction: CorrectionLearner.Correction) {
+        guard settings.learnsFromCorrections else { return }
+        if let index = settings.wordReplacements.firstIndex(where: { PhraseReplacements.isWhole(correction.heard, phrase: $0.written) }) {
+            settings.wordReplacements[index].written = correction.written
+            settings.wordReplacements[index].isLearned = true
+        } else if !settings.wordReplacements.contains(where: { PhraseReplacements.isWhole(correction.heard, phrase: $0.heard) }) {
+            settings.wordReplacements.append(WordReplacement(heard: correction.heard, written: correction.written, isLearned: true))
+        } else {
+            return
+        }
+        floatingIndicatorController.showNote("Learned \u{201C}\(correction.written)\u{201D}")
+    }
+
     /// Lets the volume be judged by ear from Settings.
     func previewFeedbackSound(_ sound: FeedbackSound = .recordingStarted) {
         playFeedback(sound)
@@ -1216,7 +1238,7 @@ final class AppState: ObservableObject {
 
         hotkeyService.onUserInput = { [weak self] in
             guard let self else { return }
-            textInserter.forgetLastInsertion()
+            textInserter.userDidType()
             // Fn is no modifier in shortcuts. Only a recording counts, not an
             // earlier dictation still being processed.
             let key = recordingRole == .ai ? settings.aiKey : settings.dictationKey

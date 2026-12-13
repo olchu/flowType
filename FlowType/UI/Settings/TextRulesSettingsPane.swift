@@ -69,12 +69,24 @@ struct TextRulesSettingsPane: View {
             }
 
             SettingsSection("Dictionary", footer: "Words and names the recogniser gets wrong, written your way. Case and \u{201C}ё\u{201D} don't matter.") {
+                SettingsToggle(
+                    "Learn from my corrections",
+                    subtitle: "Correct a misheard word right after a dictation, \u{201C}клод\u{201D} into \u{201C}Claude\u{201D}, and it goes into the dictionary, marked Learned. Only words that sound alike are learned, not a word changed for another.",
+                    isOn: $appState.settings.learnsFromCorrections
+                )
+
                 ForEach($appState.settings.wordReplacements) { $replacement in
                     HStack(spacing: 10) {
                         TextField("Heard", text: $replacement.heard, prompt: Text("флоу тайп"))
                         Image(systemName: "arrow.right")
                             .foregroundStyle(.secondary)
                         TextField("Written", text: $replacement.written, prompt: Text("Flow Type"))
+                        if replacement.isLearned {
+                            Text("Learned")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .help("Learned from your correction")
+                        }
                         Button {
                             appState.settings.wordReplacements.removeAll { $0.id == replacement.id }
                         } label: {

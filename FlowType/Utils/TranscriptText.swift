@@ -435,7 +435,9 @@ enum TranscriptText {
         return editDistance(lhs, rhs, limit: distanceLimit) <= distanceLimit
     }
 
-    nonisolated private static func editDistance(_ lhs: String, _ rhs: String, limit: Int) -> Int {
+    /// Levenshtein distance in characters, or `limit + 1` once it is past
+    /// `limit`.
+    nonisolated static func editDistance(_ lhs: String, _ rhs: String, limit: Int) -> Int {
         let lhsCharacters = Array(lhs)
         let rhsCharacters = Array(rhs)
 

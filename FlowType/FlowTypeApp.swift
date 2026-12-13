@@ -146,6 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         #if DEBUG
+        if let (dictated, edited) = LaunchArguments.checkedCorrection {
+            let correction = CorrectionLearner.correction(of: dictated, into: edited)
+            print(correction.map { "learns \($0.heard) -> \($0.written)" } ?? "learns nothing")
+            NSApplication.shared.terminate(nil)
+            return
+        }
         if let path = LaunchArguments.otherAudioReport {
             Task {
                 var report = "permission=\(OtherAudioListener.permission)\n"

@@ -27,6 +27,14 @@ final class TextInserter {
 
     private let pasteService = PasteService()
     private var lastInsertion: Insertion?
+    /// Watches how the user corrects a dictation, to learn the dictionary.
+    private let learner = CorrectionLearner()
+
+    /// A correction learned from the user's edit of a dictation.
+    var onLearn: ((CorrectionLearner.Correction) -> Void)? {
+        get { learner.onLearn }
+        set { learner.onLearn = newValue }
+    }
 
     /// `keptSpellings` are the user's own: the dictionary's and the
     /// snippets', whose capitals fitting leaves alone.
@@ -36,12 +44,17 @@ final class TextInserter {
         restoreClipboard: Bool,
         fitting: Fitting,
         keptSpellings: [String] = [],
-        pressesReturn: Bool = false
+        pressesReturn: Bool = false,
+        /// A dictation as said, not a snippet or an answer, whose correction
+        /// may teach the dictionary.
+        learnsFromCorrections: Bool = false
     ) async throws {
         // Fitted once the app is in front, so its focused field is the one
         // the text goes into.
         await pasteService.activate(application)
-        let focused = fitting == .none ? nil : FocusedText.read(in: application)
+        // The last dictation's correction is read before this one lands.
+        learner.finish()
+        let focused = fitting == .none && !learnsFromCorrections ? nil : FocusedText.read(in: application)
         var fitted = text
         if fitting != .none {
             // Where the field doesn't tell its text, the cursor is most
@@ -59,6 +72,10 @@ final class TextInserter {
             return
         }
         lastInsertion = Insertion(text: fitted, processID: application?.processIdentifier, element: focused?.element, time: .now)
+        // In a field that tells its text.
+        if learnsFromCorrections, let focused {
+            learner.watch(fitted, at: focused.location, in: focused.element)
+        }
     }
 
     /// The text selected in the focused field of `application`; nil when
@@ -88,7 +105,14 @@ final class TextInserter {
     }
 
     /// The user typed or clicked: the cursor may no longer be after the last
-    /// dictation.
+    /// dictation, which may be being corrected.
+    func userDidType() {
+        forgetLastInsertion()
+        learner.userTyped()
+    }
+
+    /// The cursor is no longer after the last dictation, as after an AI
+    /// rewrite: it can't be taken back by voice or continued.
     func forgetLastInsertion() {
         lastInsertion = nil
     }
@@ -115,6 +139,7 @@ final class TextInserter {
                     return false
                 }
                 lastInsertion = nil
+                learner.stop()
                 return true
             }
         } else if insertion.element != nil {
@@ -129,6 +154,7 @@ final class TextInserter {
             return false
         }
         lastInsertion = nil
+        learner.stop()
         return true
     }
 

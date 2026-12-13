@@ -16,6 +16,8 @@ import AppKit
 /// - `--demo-words "…"`, in a debug build, shows the Aurora with the words
 ///   coming one by one, every `--demo-interval 350` milliseconds, to watch
 ///   a long line on screen;
+/// - `--check-correction "dictated" "edited"`, in a debug build, prints
+///   what the dictionary would learn from that edit;
 /// - `--listen-other-audio file`, in a debug build, writes to `file`
 ///   whether the other apps play anything, as the sound ducking hears it,
 ///   and how long that took. Open the app with `open -n` for it to use the
@@ -45,6 +47,7 @@ enum LaunchArguments {
     static let indicatorColor = value(after: "--indicator-color")
     static let demoWords = value(after: "--demo-words")
     static let otherAudioReport = value(after: "--listen-other-audio")
+    static let checkedCorrection = values(after: "--check-correction", count: 2).map { (dictated: $0[0], edited: $0[1]) }
     static let demoInterval = value(after: "--demo-interval").flatMap(Int.init) ?? 350
 
     private static func has(_ flag: String) -> Bool {
@@ -52,8 +55,12 @@ enum LaunchArguments {
     }
 
     private static func value(after flag: String) -> String? {
+        values(after: flag, count: 1)?.first
+    }
+
+    private static func values(after flag: String, count: Int) -> [String]? {
         let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
-        return arguments[index + 1]
+        guard let index = arguments.firstIndex(of: flag), index + count < arguments.count else { return nil }
+        return Array(arguments[index + 1...index + count])
     }
 }

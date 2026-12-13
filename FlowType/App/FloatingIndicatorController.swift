@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -21,6 +22,12 @@ final class FloatingIndicatorController {
     /// moving.
     private var demoVoice: Task<Void, Never>?
     private var dragHandle: NSView?
+    /// A short note where the indicator appears, as when a word is learned.
+    private var notePanel: NSPanel?
+    private let note = NoteModel()
+    private var noteHide: Task<Void, Never>?
+    /// A note that came while the indicator was up, shown once it's gone.
+    private var waitingNote: String?
     /// Where the indicator was when placing began, to tell a drag from none.
     private var frameBeforePositioning: NSRect?
     /// The centre the user placed the indicator at, in global screen
@@ -102,6 +109,29 @@ final class FloatingIndicatorController {
         preview.text = text
     }
 
+    /// Shows `text` for a moment where the indicator appears, or once the
+    /// indicator is gone if it's up.
+    func showNote(_ text: String) {
+        guard panel?.isVisible != true else {
+            waitingNote = text
+            return
+        }
+        let notePanel = notePanel ?? makePanel(size: NoteView.size, content: NoteView(model: note))
+        self.notePanel = notePanel
+        centre(notePanel, size: NoteView.size)
+        note.text = text
+        notePanel.orderFrontRegardless()
+        noteHide?.cancel()
+        noteHide = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled, let self else { return }
+            note.text = ""
+            try? await Task.sleep(for: .seconds(0.3))
+            guard !Task.isCancelled else { return }
+            notePanel.orderOut(nil)
+        }
+    }
+
     /// Shows the indicator where it would appear, draggable to anywhere on
     /// any screen. Returns whether placing started.
     func beginPositioning(appearance: IndicatorAppearance, showsWords: Bool) -> Bool {
@@ -167,6 +197,7 @@ final class FloatingIndicatorController {
         // An interrupted dismissal is taken back by `show`; only a hidden
         // panel starts over with the intro.
         let startsNewPresentation = !panel.isVisible
+        hideNote()
 
         model.show(content, appearance: appearance, startsNewPresentation: startsNewPresentation)
         let smokeColors = appearance.style.usesAuroraPalette ? appearance.auroraPalette.swatchColors : nil
@@ -215,6 +246,18 @@ final class FloatingIndicatorController {
     private func orderOut() {
         hidePreview()
         panel?.orderOut(nil)
+        if let text = waitingNote {
+            waitingNote = nil
+            showNote(text)
+        }
+    }
+
+    /// The indicator takes the note's place.
+    private func hideNote() {
+        noteHide?.cancel()
+        noteHide = nil
+        note.text = ""
+        notePanel?.orderOut(nil)
     }
 
     private func hidePreview() {
@@ -251,24 +294,27 @@ final class FloatingIndicatorController {
     }
 
     private func position(_ panel: NSPanel) {
-        let style = model.style
-        let size = style.indicatorSize
+        centre(panel, size: model.style.indicatorSize)
+    }
 
-        // Centred where the user placed it, even if the frame's transparent
-        // margin runs off the screen: that is how the drawing gets into a
-        // corner. Above the Dock if that screen is gone. The edges count:
-        // the centre is kept on them when dragged past, and `contains`
-        // leaves the top and right ones out.
+    /// Where the indicator's centre goes: where the user placed it, even if
+    /// the frame's transparent margin runs off the screen, which is how the
+    /// drawing gets into a corner; above the Dock if that screen is gone.
+    /// The edges count: the centre is kept on them when dragged past, and
+    /// `contains` leaves the top and right ones out.
+    private var indicatorCentre: CGPoint? {
         if let centre = placement, Self.screen(containing: centre) != nil {
-            panel.setFrame(NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height), display: true)
-            return
+            return centre
         }
+        guard let visibleFrame = NSScreen.main?.visibleFrame else { return nil }
+        let style = model.style
+        return CGPoint(x: visibleFrame.midX, y: visibleFrame.minY + style.bottomInset + style.indicatorSize.height / 2)
+    }
 
-        guard let screen = NSScreen.main else { return }
-        let visibleFrame = screen.visibleFrame
-        let x = visibleFrame.midX - size.width / 2
-        let y = visibleFrame.minY + style.bottomInset
-        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+    /// Puts `panel`, `size` big, centred where the indicator goes.
+    private func centre(_ panel: NSPanel, size: CGSize) {
+        guard let centre = indicatorCentre else { return }
+        panel.setFrame(NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height), display: true)
     }
 }
 
@@ -323,5 +369,35 @@ private final class DragHandleView: NSView {
 
     override func cursorUpdate(with event: NSEvent) {
         NSCursor.openHand.set()
+    }
+}
+
+@MainActor
+private final class NoteModel: ObservableObject {
+    @Published var text = ""
+}
+
+/// A short line on a dark capsule, fading in and out.
+private struct NoteView: View {
+    static let size = CGSize(width: 360, height: 48)
+
+    @ObservedObject var model: NoteModel
+
+    var body: some View {
+        ZStack {
+            if !model.text.isEmpty {
+                Text(model.text)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(.black.opacity(0.72)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .animation(.easeOut(duration: 0.25), value: model.text.isEmpty)
     }
 }
