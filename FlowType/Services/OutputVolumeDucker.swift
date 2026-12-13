@@ -140,17 +140,7 @@ final class OutputVolumeDucker {
     )
 
     private static func device(withUID uid: String) -> AudioObjectID? {
-        var address = CoreAudioDevice.address(kAudioHardwarePropertyTranslateUIDToDevice)
-        var cfUID = uid as CFString
-        var device = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        let status = withUnsafeMutablePointer(to: &cfUID) { uidPointer in
-            AudioObjectGetPropertyData(
-                CoreAudioDevice.systemObject, &address,
-                UInt32(MemoryLayout<CFString>.size), uidPointer, &size, &device
-            )
-        }
-        return status == noErr && device != kAudioObjectUnknown ? device : nil
+        CoreAudioDevice.object(kAudioHardwarePropertyTranslateUIDToDevice, for: uid as CFString)
     }
 
     private static func isVolumeSettable(_ device: AudioObjectID) -> Bool {

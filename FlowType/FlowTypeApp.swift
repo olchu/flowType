@@ -146,6 +146,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         #if DEBUG
+        if let path = LaunchArguments.otherAudioReport {
+            Task {
+                var report = "permission=\(OtherAudioListener.permission)\n"
+                for _ in 1...3 {
+                    let start = ContinuousClock.now
+                    let listening = Task { await OtherAudioListener.waitForSound() }
+                    // Silence is waited out for a second.
+                    let timeout = Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        listening.cancel()
+                    }
+                    let hears = await listening.value
+                    timeout.cancel()
+                    report += "hearsSound=\(String(describing: hears)) took=\(start.duration(to: .now))\n"
+                }
+                try? report.write(toFile: path, atomically: true, encoding: .utf8)
+                NSApplication.shared.terminate(nil)
+            }
+            return
+        }
         if let text = LaunchArguments.demoWords {
             Self.playDemoWords(text)
             return

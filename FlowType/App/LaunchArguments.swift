@@ -15,7 +15,11 @@ import AppKit
 ///   `--record-scale 3` and `--record-background 0d1322`;
 /// - `--demo-words "…"`, in a debug build, shows the Aurora with the words
 ///   coming one by one, every `--demo-interval 350` milliseconds, to watch
-///   a long line on screen.
+///   a long line on screen;
+/// - `--listen-other-audio file`, in a debug build, writes to `file`
+///   whether the other apps play anything, as the sound ducking hears it,
+///   and how long that took. Open the app with `open -n` for it to use the
+///   app's own System Audio permission, not the terminal's.
 enum LaunchArguments {
     static let opensSettings = has("--open-settings")
     static let settingsPane = value(after: "--settings-pane").flatMap(SettingsPane.init(rawValue:))
@@ -40,6 +44,7 @@ enum LaunchArguments {
         ?? .black
     static let indicatorColor = value(after: "--indicator-color")
     static let demoWords = value(after: "--demo-words")
+    static let otherAudioReport = value(after: "--listen-other-audio")
     static let demoInterval = value(after: "--demo-interval").flatMap(Int.init) ?? 350
 
     private static func has(_ flag: String) -> Bool {

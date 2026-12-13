@@ -291,6 +291,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "FlowType-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Flow Type";
 				INFOPLIST_KEY_CFBundleName = "Flow Type";
 				INFOPLIST_KEY_LSUIElement = NO;
@@ -329,6 +330,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "FlowType-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Flow Type";
 				INFOPLIST_KEY_CFBundleName = "Flow Type";
 				INFOPLIST_KEY_LSUIElement = NO;

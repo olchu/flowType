@@ -152,7 +152,9 @@ Short cues play when recording starts and stops and when the text is pasted, so 
 
 The indicator doesn't mistake the start cue for your voice. With sounds off, the waves react to speech straight away.
 
-While you dictate, music, videos and calls get quieter, so they don't play over your voice, and they come back when you stop. The sound fades down after the start cue, so the cue is heard at full volume. If you change the volume yourself during a dictation, yours stays. *Settings → Sounds* lets you lower the sound (the default), mute it or leave it alone. FlowType changes the volume of your output device instead of pausing players: macOS doesn't tell other apps what is playing, and a Play/Pause press sent while nothing plays would start the music.
+While you dictate, music, videos and calls get quieter, so they don't play over your voice, and they come back when you stop. They start fading halfway through the start cue, so its first half is heard at full volume, and they're down by the time it ends. If you change the volume yourself during a dictation, yours stays. *Settings → Sounds* lets you lower the sound (the default), mute it or leave it alone. FlowType changes the volume of your output device instead of pausing players: macOS doesn't tell other apps what is playing, and a Play/Pause press sent while nothing plays would start the music.
+
+With the System Audio permission, the volume is left alone when nothing plays. FlowType then listens to the other apps while you dictate, from the moment you press the key, and keeps only how loud they are; nothing is recorded. A pause between tracks doesn't fool it: the sound is lowered as soon as something plays. An output that isn't running at all isn't woken up to check. Without the permission, and on macOS before 14.2, which can't listen, the sound is lowered on every dictation. FlowType asks for the permission once, after your first dictation, and *Settings → Permissions* has it too.
 
 ### History
 
@@ -167,7 +169,7 @@ FlowType keeps the last 100 dictations from the past week. *History…* in the m
 The menu shows the current status and model loading progress, switches the indicator style and opens the history. Settings live in one window with a sidebar, the way System Settings does it:
 
 - General: hotkey and double press for hands-free, the AI key, microphone, auto-paste, `Return` to send and clipboard restore, history, open at login, reset settings. The microphone follows the system's unless you choose one; a chosen one that isn't connected gives way to the system's until it's back.
-- Permissions: microphone and Accessibility. Changes you make in System Settings are picked up automatically.
+- Permissions: microphone, Accessibility and, optionally, System Audio. Changes you make in System Settings are picked up automatically.
 - Models: profile choice, model download and deletion, loading progress of the active model.
 - Transcription: language, streaming mode and text cleanup, including the provider, key and model of an external LLM.
 - Text Rules: fitting the text around the cursor, the full stop at the end, filler words, numbers as digits, spoken punctuation, the dictionary and the undo command.

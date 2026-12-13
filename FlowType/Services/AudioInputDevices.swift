@@ -29,6 +29,7 @@ enum AudioInputDevices {
             .compactMap { id in
                 guard
                     let uid = CoreAudioDevice.string(kAudioDevicePropertyDeviceUID, of: id),
+                    !OtherAudioListener.isOwnDevice(uid: uid),
                     let name = CoreAudioDevice.string(kAudioObjectPropertyName, of: id)
                 else {
                     return nil

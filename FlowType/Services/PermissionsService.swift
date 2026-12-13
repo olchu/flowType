@@ -17,6 +17,14 @@ final class PermissionsService {
         await AVCaptureDevice.requestAccess(for: .audio)
     }
 
+    var systemAudioStatus: PermissionStatus {
+        OtherAudioListener.permission
+    }
+
+    func requestSystemAudioPermission() async {
+        await OtherAudioListener.requestPermission()
+    }
+
     func promptForAccessibilityPermission() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         AXIsProcessTrustedWithOptions(options)
@@ -29,6 +37,11 @@ final class PermissionsService {
 
     func openMicrophoneSettings() {
         openPrivacySettings(anchor: "Privacy_Microphone")
+    }
+
+    /// Screen & System Audio Recording, where system audio is allowed.
+    func openSystemAudioSettings() {
+        openPrivacySettings(anchor: "Privacy_ScreenCapture")
     }
 
     private func openPrivacySettings(anchor: String) {

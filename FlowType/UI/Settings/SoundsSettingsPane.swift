@@ -18,7 +18,7 @@ struct SoundsSettingsPane: View {
                 .disabled(!appState.settings.playsSounds)
             }
 
-            SettingsSection("While recording", footer: "Music, videos and calls get quieter while you dictate, so they don't play over your voice, and come back when you stop. The volume you set yourself during a dictation stays.") {
+            SettingsSection("While recording", footer: "Music, videos and calls get quieter while you dictate, so they don't play over your voice, and come back when you stop. With System Audio access, the volume is left alone when nothing plays. The volume you set yourself during a dictation stays.") {
                 SettingsRow("Other sound") {
                     Picker("Other sound", selection: $appState.settings.otherAudioWhileRecording) {
                         ForEach(OtherAudioWhileRecording.allCases) { option in
@@ -27,6 +27,20 @@ struct SoundsSettingsPane: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                }
+
+                if OtherAudioListener.isSupported,
+                   appState.settings.otherAudioWhileRecording != .keep,
+                   [.notDetermined, .denied].contains(appState.systemAudioPermission) {
+                    PermissionRow(
+                        systemImage: "speaker.wave.2",
+                        title: "Needs System Audio access",
+                        detail: "To tell whether anything plays, Flow Type listens, without recording. Until it's allowed, the sound is lowered on every dictation, even when nothing plays.",
+                        isGranted: false,
+                        actionTitle: appState.systemAudioPermission.requestTitle
+                    ) {
+                        appState.requestSystemAudioPermission()
+                    }
                 }
             }
 

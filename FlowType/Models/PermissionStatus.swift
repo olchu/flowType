@@ -26,4 +26,9 @@ enum PermissionStatus: String, Equatable {
     var isGranted: Bool {
         self == .granted
     }
+
+    /// macOS asks only once; afterwards only System Settings can change it.
+    var requestTitle: String {
+        self == .notDetermined ? "Allow…" : "Open Settings…"
+    }
 }

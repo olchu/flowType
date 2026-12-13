@@ -17,6 +17,9 @@ final class AppState: ObservableObject {
                 if oldValue == .recording {
                     restoreOtherAudio()
                 }
+                if status == .ready && oldValue == .transcribing {
+                    askForSystemAudioOnce()
+                }
             }
             updateFloatingIndicator()
             updateKeyInterception()
@@ -105,6 +108,8 @@ final class AppState: ObservableObject {
     @Published private(set) var hotkeyStatusMessage = "Waiting for Accessibility permission."
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var microphonePermission: PermissionStatus = .unknown
+    /// Lets the sound be lowered only while another app plays.
+    @Published private(set) var systemAudioPermission: PermissionStatus = .unknown
     @Published private(set) var isModelWarmingUp = false {
         didSet {
             updateFloatingIndicator()
@@ -193,10 +198,13 @@ final class AppState: ObservableObject {
     private static let startCueMaskDuration: Duration = .milliseconds(450)
     private var startCueMaskEnd: ContinuousClock.Instant?
     private let volumeDucker = OutputVolumeDucker()
-    /// Waits for the start cue before turning the other sound down, so the
-    /// cue is heard at full volume.
+    /// Whether the other apps play anything, listened for from the key
+    /// press on, while the microphone opens, until they do.
+    private var otherAudioCheck: Task<Bool, Never>?
+    /// Turns the other sound down once it plays and the start cue is half
+    /// over.
     private var duckingTask: Task<Void, Never>?
-    private static let duckFadeDuration: Duration = .milliseconds(300)
+    private static let duckFadeDuration: Duration = .milliseconds(200)
     /// Shorter: the stop cue plays as the sound comes back.
     private static let restoreFadeDuration: Duration = .milliseconds(150)
     /// Smoothed microphone level; goes straight to the indicator, bypassing
@@ -332,6 +340,7 @@ final class AppState: ObservableObject {
         // open.
         status = .recording
         startCueMaskEnd = nil
+        listenToOtherAudio()
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -1052,6 +1061,20 @@ final class AppState: ObservableObject {
     func refreshPermissions() {
         hasAccessibilityPermission = permissionsService.hasAccessibilityPermission
         microphonePermission = PermissionStatus(permissionsService.microphoneAuthorizationStatus)
+        systemAudioPermission = permissionsService.systemAudioStatus
+    }
+
+    func requestSystemAudioPermission() {
+        // Once answered, macOS no longer asks; only System Settings can change it.
+        guard systemAudioPermission == .notDetermined else {
+            permissionsService.openSystemAudioSettings()
+            return
+        }
+
+        Task {
+            await permissionsService.requestSystemAudioPermission()
+            refreshPermissions()
+        }
     }
 
     func refreshModelStorageStates() {
@@ -1076,17 +1099,53 @@ final class AppState: ObservableObject {
         refreshLaunchAtLoginStatus()
     }
 
+    /// Starts finding out whether the other apps play anything. Where it
+    /// can't be told, before macOS 14.2 or without the permission, they're
+    /// taken to play.
+    private func listenToOtherAudio() {
+        guard settings.otherAudioWhileRecording.volumeFraction != nil else { return }
+        otherAudioCheck = Task {
+            await OtherAudioListener.waitForSound() ?? true
+        }
+    }
+
+    private static let askedForSystemAudioKey = "askedForSystemAudio"
+
+    /// Asks once for the System Audio permission, after a dictation that
+    /// lowered the sound without knowing whether anything played: after the
+    /// paste, so the system's request doesn't come in its way.
+    private func askForSystemAudioOnce() {
+        guard
+            settings.otherAudioWhileRecording.volumeFraction != nil,
+            OtherAudioListener.isSupported,
+            !UserDefaults.standard.bool(forKey: Self.askedForSystemAudioKey)
+        else {
+            return
+        }
+        refreshPermissions()
+        guard systemAudioPermission == .notDetermined else { return }
+        UserDefaults.standard.set(true, forKey: Self.askedForSystemAudioKey)
+        requestSystemAudioPermission()
+    }
+
+    /// Called as the start cue plays: turns the other apps down halfway
+    /// through its loud part, so its first half is heard at full volume and
+    /// they're down by the time it ends, or at once without the cue, if they
+    /// play anything; if they start only later, as soon as they do.
     private func lowerOtherAudio() {
-        guard let fraction = settings.otherAudioWhileRecording.volumeFraction else { return }
-        let delay = startCueMaskEnd.map { ContinuousClock.now.duration(to: $0) } ?? .zero
+        guard let fraction = settings.otherAudioWhileRecording.volumeFraction, let check = otherAudioCheck else { return }
+        let start = startCueMaskEnd.map { $0 - Self.startCueMaskDuration / 2 } ?? .now
         duckingTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, status == .recording else { return }
+            let isPlaying = await check.value
+            try? await Task.sleep(until: start, clock: .continuous)
+            guard isPlaying, !Task.isCancelled, let self, status == .recording else { return }
             volumeDucker.duck(to: fraction, over: Self.duckFadeDuration)
         }
     }
 
     private func restoreOtherAudio() {
+        otherAudioCheck?.cancel()
+        otherAudioCheck = nil
         duckingTask?.cancel()
         duckingTask = nil
         volumeDucker.restore(over: Self.restoreFadeDuration)

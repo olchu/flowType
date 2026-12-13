@@ -27,6 +27,19 @@ nonisolated enum CoreAudioDevice {
         return id
     }
 
+    /// The object a translation such as `kAudioHardwarePropertyTranslateUIDToDevice`
+    /// gives for `qualifier`, if there is one.
+    static func object<Qualifier>(_ selector: AudioObjectPropertySelector, for qualifier: Qualifier) -> AudioObjectID? {
+        var address = address(selector)
+        var qualifier = qualifier
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = withUnsafeMutablePointer(to: &qualifier) {
+            AudioObjectGetPropertyData(systemObject, &address, UInt32(MemoryLayout<Qualifier>.size), $0, &size, &object)
+        }
+        return status == noErr && object != kAudioObjectUnknown ? object : nil
+    }
+
     static func string(_ selector: AudioObjectPropertySelector, of id: AudioDeviceID) -> String? {
         var address = address(selector)
         var value: Unmanaged<CFString>?
