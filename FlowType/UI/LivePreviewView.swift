@@ -365,7 +365,7 @@ private struct SmokeOrFade: ViewModifier {
 /// White words that read over any background without a capsule, like
 /// subtitles: a tight dark shadow for the letters and a soft one around them.
 /// Dissolving, the shadow takes the palette's colours and glows.
-private struct FloatingWords: ViewModifier {
+struct FloatingWords: ViewModifier {
     let isOn: Bool
 
     func body(content: Content) -> some View {

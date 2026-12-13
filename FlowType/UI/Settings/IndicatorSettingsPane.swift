@@ -133,9 +133,8 @@ struct IndicatorSettingsPane: View {
     }
 
     private func waveColorSwatch(_ color: WaveColor) -> some View {
-        let palette = color.palette
-        return swatch(
-            colors: [Color(cgColor: palette.primary), Color(cgColor: palette.secondary)],
+        swatch(
+            colors: color.swatchColors,
             name: color.rawValue,
             isSelected: appState.settings.waveColor == color
         ) {

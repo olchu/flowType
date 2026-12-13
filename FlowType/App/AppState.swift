@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
                 handsFreeLimit?.cancel()
                 if oldValue == .recording {
                     restoreOtherAudio()
+                    floatingIndicatorController.endActionTracking()
                 }
                 if status == .ready && oldValue == .transcribing {
                     askForSystemAudioOnce()
@@ -134,6 +135,19 @@ final class AppState: ObservableObject {
     /// Return was pressed during the dictation: its text is sent with a
     /// Return once pasted.
     private var sendsAfterPaste = false
+    /// The last dictation's audio, kept in memory only, to be recognised
+    /// again with another model; never written to disk.
+    private var lastDictation: LastDictation?
+
+    private struct LastDictation {
+        let audio: RecordedAudio
+        let speechEnd: TimeInterval?
+        /// `TextInserter.insertionCount` once its text went in: a redo
+        /// replaces it only while nothing else went in since.
+        var insertion: Int
+        /// As pasted, to be replaced in the history too.
+        var text: String
+    }
     private var secondPressTimeout: Task<Void, Never>?
     /// Runs for the length of a hands-free recording.
     private var handsFreeLimit: Task<Void, Never>?
@@ -150,9 +164,14 @@ final class AppState: ObservableObject {
     private let finalTailSilenceMargin: TimeInterval = 0.5
     private lazy var onboardingWindowController = OnboardingWindowController(appState: self)
     private var dictationTargetApplication: NSRunningApplication?
-    /// The last transcript, kept in memory only, so ⌃⌥V can paste it again
-    /// when the original paste went nowhere.
-    private var lastTranscript: String?
+    /// The last transcript, so ⌃⌥V can paste it again when the original
+    /// paste went nowhere.
+    private var lastTranscript: String? {
+        pastedTranscript ?? (settings.keepsHistory ? history.entries.first?.text : nil)
+    }
+    /// The last text pasted since launch; before any, the last one in the
+    /// history stands in, so ⌃⌥V works after a restart too.
+    private var pastedTranscript: String?
     /// While an earlier dictation is pasted again, by ⌃⌥V or from the
     /// history, so a second request doesn't start another paste on top.
     private var isPasting = false
@@ -344,6 +363,9 @@ final class AppState: ObservableObject {
         status = .recording
         startCueMaskEnd = nil
         listenToOtherAudio()
+        if role == .dictation {
+            floatingIndicatorController.beginActionTracking(indicatorActions)
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -531,9 +553,10 @@ final class AppState: ObservableObject {
 
             streamingTask?.cancel()
 
+            let detection = await speechDetection
             let rawTranscript = await finalTranscript(
                 from: recordedAudio,
-                speechDetection: await speechDetection,
+                speechDetection: detection,
                 streamingResult: streamingResult,
                 timing: timing
             )
@@ -552,30 +575,132 @@ final class AppState: ObservableObject {
                 return
             }
             if settings.undoesByVoice && Self.undoCommands.contains(where: { PhraseReplacements.isWhole(spoken, phrase: $0) }) {
-                if textInserter.undo() {
-                    playFeedback(.pasted)
-                } else {
-                    beep()
-                }
+                takeBackLastDictation()
                 status = .ready
                 timing.finish("undo")
                 return
             }
 
-            let cleanupResult = await transcriptCleanupService.clean(
-                rawTranscript,
-                mode: settings.cleanupMode,
-                model: settings.cleanupModel,
-                external: externalLLMConfiguration,
-                rules: settings.textRules(snippets: snippets)
-            )
+            let cleanupResult = await cleaned(rawTranscript)
             let transcript = cleanupResult.text
             timing.mark(
                 "cleanup completed mode=\(settings.cleanupMode.rawValue) model=\(cleanupModelName) decision=\(cleanupResult.decision) rawChars=\(rawTranscript.count) chars=\(transcript.count)"
             )
 
             if isCancelled() { return }
+            let insertionsBefore = textInserter.insertionCount
             await deliver(transcript, fitting: settings.fitsTextAroundCursor ? .full : .none, learns: true, timing: timing)
+            // Kept for a redo only once its text went into a field, and only
+            // where there's another model to redo with.
+            let speechEnd: TimeInterval? = if case .speech(_, let end) = detection { end } else { nil }
+            lastDictation = textInserter.insertionCount != insertionsBefore && hasOtherModel
+                ? LastDictation(audio: recordedAudio, speechEnd: speechEnd, insertion: textInserter.insertionCount, text: transcript)
+                : nil
+        }
+    }
+
+    private var hasOtherModel: Bool {
+        TranscriptionProfile.allCases.contains { $0 != settings.profile && storageState(of: $0.model) == .downloaded }
+    }
+
+    /// The recording up to where speech ends, for a model that would invent
+    /// text for the silence after it, as Whisper does; whole otherwise.
+    private static func speechAudio(of audio: RecordedAudio, endingAt end: TimeInterval, for model: TranscriptionModel) -> RecordedAudio {
+        model.trimsTrailingSilence ? audio.prefix(seconds: end) : audio
+    }
+
+    /// The cleanup of the settings applied to a raw transcript.
+    private func cleaned(_ rawTranscript: String) async -> TranscriptCleanupService.Result {
+        await transcriptCleanupService.clean(
+            rawTranscript,
+            mode: settings.cleanupMode,
+            model: settings.cleanupModel,
+            external: externalLLMConfiguration,
+            rules: settings.textRules(snippets: snippets)
+        )
+    }
+
+    private func takeBackLastDictation() {
+        if textInserter.undo() {
+            playFeedback(.pasted)
+        } else {
+            beep()
+        }
+    }
+
+    /// The bubbles offered round the indicator while dictating.
+    private var indicatorActions: [IndicatorAction] {
+        var actions: [IndicatorAction] = []
+        if lastTranscript != nil {
+            actions.append(.pasteLast)
+        }
+        // Only while the last dictation can still be taken out.
+        if textInserter.canUndo {
+            actions.append(.takeBack)
+        }
+        if settings.keepsHistory {
+            actions.append(.history)
+        }
+        if lastDictation != nil {
+            actions += TranscriptionProfile.allCases
+                .filter { $0 != settings.profile && storageState(of: $0.model) == .downloaded }
+                .map(IndicatorAction.redo)
+        }
+        return actions
+    }
+
+    private func run(_ action: IndicatorAction) {
+        switch action {
+        case .pasteLast: pasteLastTranscript()
+        case .takeBack: takeBackLastDictation()
+        case .history: historyRequests.send()
+        case .redo(let profile): redoLastDictation(with: profile)
+        }
+    }
+
+    /// Recognises the last dictation again with `profile`'s model, and puts
+    /// the new text in place of the old, in the field and the history, where
+    /// it is still just before the cursor and nothing else went in since, as
+    /// «отмени» would take it out; otherwise it's only copied.
+    /// The model of the settings stays the one kept loaded.
+    private func redoLastDictation(with profile: TranscriptionProfile) {
+        guard let last = lastDictation, status == .ready || status == .error else { return }
+        status = .transcribing
+        let previous = dictationTask
+        dictationTask = Task {
+            let timing = DictationTiming()
+            timing.mark("redo requested model=\(profile.rawValue)")
+            // The cancelled recording's stream may still be stopping.
+            await previous?.value
+            let model = profile.model
+            let audio = last.speechEnd.map { Self.speechAudio(of: last.audio, endingAt: $0, for: model) } ?? last.audio
+            let rawTranscript: String
+            do {
+                rawTranscript = try await transcriptionService.transcribeOnce(
+                    audio, language: settings.language, model: model, keeping: settings.profile.model
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                showError(error)
+                return
+            }
+            let transcript = await cleaned(rawTranscript).text
+            guard !Task.isCancelled else { return }
+            guard textInserter.insertionCount == last.insertion, textInserter.undo() else {
+                textInserter.copy(transcript)
+                pastedTranscript = transcript
+                if settings.keepsHistory {
+                    history.add(transcript, appName: dictationTargetApplication?.localizedName)
+                }
+                status = .ready
+                floatingIndicatorController.showNote("The last dictation moved, so \(profile.modelName)'s text is copied")
+                timing.finish("redo copied")
+                return
+            }
+            history.removeNewest(withText: last.text)
+            await deliver(transcript, fitting: settings.fitsTextAroundCursor ? .full : .none, learns: true, timing: timing)
+            lastDictation?.insertion = textInserter.insertionCount
+            lastDictation?.text = transcript
         }
     }
 
@@ -642,7 +767,7 @@ final class AppState: ObservableObject {
             return
         }
 
-        lastTranscript = transcript
+        pastedTranscript = transcript
         var pasteError: Error?
         if settings.autoPaste {
             do {
@@ -708,9 +833,7 @@ final class AppState: ObservableObject {
             }
             speechAudio = recordedAudio
         case .speech(let start, let end):
-            speechAudio = settings.profile.model.trimsTrailingSilence
-                ? recordedAudio.prefix(seconds: end)
-                : recordedAudio
+            speechAudio = Self.speechAudio(of: recordedAudio, endingAt: end, for: settings.profile.model)
             timing.mark(
                 "vad speech=\(formattedSeconds(start))-\(formattedSeconds(end))s of \(formattedSeconds(recordedAudio.duration))s"
             )
@@ -1271,10 +1394,20 @@ final class AppState: ObservableObject {
         case .start:
             startDictation(for: role)
         case .finish:
-            finishDictation()
+            // The key let go over a bubble: its action instead of the
+            // dictation.
+            if role == .dictation, status == .recording, let action = floatingIndicatorController.endActionTracking() {
+                cancelDictation()
+                run(action)
+            } else {
+                finishDictation()
+            }
         case .cancel:
             cancelDictation()
         case .startHandsFree:
+            // The bubbles are for a held key: a hands-free recording runs
+            // on while the pointer is used for other things.
+            floatingIndicatorController.endActionTracking()
             let limit = Duration.seconds(settings.handsFreeLimitMinutes * 60)
             handsFreeLimit = Task { [weak self] in
                 try? await Task.sleep(for: limit)

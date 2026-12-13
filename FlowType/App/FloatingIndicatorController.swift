@@ -28,6 +28,14 @@ final class FloatingIndicatorController {
     private var noteHide: Task<Void, Never>?
     /// A note that came while the indicator was up, shown once it's gone.
     private var waitingNote: String?
+    /// The bubbles round the indicator, while recording.
+    private var actionsPanel: NSPanel?
+    private let actionsModel = IndicatorActionsModel()
+    /// Follows the pointer while the bubbles can be opened.
+    private var pointerTracking: Timer?
+    private var actionsHide: Task<Void, Never>?
+    /// Moved this far from the indicator, the pointer puts the bubbles back.
+    private var actionsCloseDistance: CGFloat = 0
     /// Where the indicator was when placing began, to tell a drag from none.
     private var frameBeforePositioning: NSRect?
     /// The centre the user placed the indicator at, in global screen
@@ -105,8 +113,119 @@ final class FloatingIndicatorController {
         if previewPanel.parent == nil {
             positionPreview()
             panel.addChildWindow(previewPanel, ordered: .above)
+            // Out of the way of the bubbles, if they're open.
+            previewPanel.alphaValue = actionsModel.isOpen ? 0 : 1
         }
         preview.text = text
+    }
+
+    /// Lets the pointer open `actions` round the indicator while recording:
+    /// pointing at the indicator fans them out, pointing at one picks it,
+    /// moving well away puts them back.
+    func beginActionTracking(_ actions: [IndicatorAction]) {
+        endActionTracking()
+        guard !actions.isEmpty else { return }
+        actionsModel.actions = actions
+        // The pointer's place, 30 times a second; no events, so the
+        // indicator stays click-through.
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followPointer() }
+        }
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        pointerTracking = timer
+    }
+
+    /// Stops following the pointer and returns the bubble it is on, if the
+    /// bubbles are open.
+    @discardableResult
+    func endActionTracking() -> IndicatorAction? {
+        let picked = actionsModel.isOpen ? actionsModel.highlighted : nil
+        pointerTracking?.invalidate()
+        pointerTracking = nil
+        closeActions()
+        return picked
+    }
+
+    #if DEBUG
+    /// `--demo-actions`: the bubbles open with one picked, to look at.
+    func showActionsForDemo(_ actions: [IndicatorAction], picked: IndicatorAction?) {
+        guard let centre = panelCentre else { return }
+        actionsModel.actions = actions
+        openActions(at: centre)
+        actionsModel.highlighted = picked
+    }
+    #endif
+
+    private func followPointer() {
+        guard let panel, panel.isVisible, let centre = panelCentre else { return }
+        let pointer = NSEvent.mouseLocation
+        let distance = hypot(pointer.x - centre.x, pointer.y - centre.y)
+
+        guard actionsModel.isOpen else {
+            if distance <= model.style.drawingHalfHeight + 8 {
+                openActions(at: centre)
+            }
+            return
+        }
+        if distance > actionsCloseDistance {
+            closeActions()
+            return
+        }
+        let picked = actionsModel.offsets.firstIndex { offset in
+            hypot(pointer.x - centre.x - offset.x, pointer.y - centre.y - offset.y) <= IndicatorActionsView.pickRadius
+        }
+        let highlighted = picked.map { actionsModel.actions[$0] }
+        if actionsModel.highlighted != highlighted {
+            actionsModel.highlighted = highlighted
+        }
+    }
+
+    /// The indicator's centre on the screen, while it's up.
+    private var panelCentre: CGPoint? {
+        panel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+    }
+
+    private func openActions(at centre: CGPoint) {
+        actionsHide?.cancel()
+        let size = IndicatorActionsView.size
+        let actionsPanel = actionsPanel ?? makePanel(size: size, content: IndicatorActionsView(model: actionsModel))
+        self.actionsPanel = actionsPanel
+        actionsPanel.setFrame(NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height), display: true)
+        // On the side the words go, which they leave while the bubbles are
+        // open.
+        let (offsets, radius) = IndicatorActionsView.layout(
+            count: actionsModel.actions.count,
+            reach: model.style.drawingHalfHeight,
+            upward: Self.isInLowerHalf(centre, fallback: panel?.screen)
+        )
+        actionsModel.offsets = offsets
+        actionsCloseDistance = radius + 70
+        actionsModel.colors = Self.colors(of: model.appearance)
+        actionsModel.highlighted = nil
+        actionsPanel.orderFrontRegardless()
+        actionsModel.isOpen = true
+        // The words would sit among the bubbles.
+        previewPanel?.animator().alphaValue = 0
+    }
+
+    /// The indicator's own colours: the Aurora's palette, or the waves' and
+    /// dots' colour; Particles have none of their own and get the waves'
+    /// blue.
+    private static func colors(of appearance: IndicatorAppearance) -> [Color] {
+        appearance.style.usesAuroraPalette ? appearance.auroraPalette.swatchColors : appearance.waveColor.swatchColors
+    }
+
+    private func closeActions() {
+        previewPanel?.animator().alphaValue = 1
+        guard actionsModel.isOpen else { return }
+        actionsModel.isOpen = false
+        actionsModel.highlighted = nil
+        actionsHide = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, !actionsModel.isOpen else { return }
+            actionsPanel?.orderOut(nil)
+        }
     }
 
     /// Shows `text` for a moment where the indicator appears, or once the
@@ -319,6 +438,13 @@ final class FloatingIndicatorController {
 }
 
 extension FloatingIndicatorController {
+    /// Whether `point` is in the lower half of its screen, as above the
+    /// Dock: the words and the bubbles then go above the indicator.
+    private static func isInLowerHalf(_ point: CGPoint, fallback: NSScreen?) -> Bool {
+        let screen = screen(containing: point) ?? fallback ?? NSScreen.main
+        return point.y < screen?.frame.midY ?? .infinity
+    }
+
     /// The screen `point` is on, its edges included: `NSRect.contains`
     /// leaves out the top and right ones, where a dragged indicator stops.
     private static func screen(containing point: CGPoint) -> NSScreen? {
@@ -337,7 +463,7 @@ extension FloatingIndicatorController {
         let centre = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
         let screen = Self.screen(containing: centre) ?? panel.screen ?? NSScreen.main
         let reach = model.style.drawingHalfHeight + 4
-        let isAbove = centre.y < screen?.frame.midY ?? .infinity
+        let isAbove = Self.isInLowerHalf(centre, fallback: panel.screen)
         var x = centre.x - size.width / 2
         // The line itself stays on screen; the room beside it, for the
         // words coming and going, may hang off.

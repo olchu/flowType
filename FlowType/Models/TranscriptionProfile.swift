@@ -24,6 +24,17 @@ enum TranscriptionProfile: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// The model's name, as the indicator's bubbles and notes say it.
+    var modelName: String {
+        switch self {
+        case .fast: "Whisper Tiny"
+        case .balanced: "Whisper Turbo"
+        case .accurate: "Whisper Large"
+        case .parakeet: "Parakeet"
+        case .gigaAM: "GigaAM"
+        }
+    }
+
     var detail: String {
         switch self {
         case .fast:

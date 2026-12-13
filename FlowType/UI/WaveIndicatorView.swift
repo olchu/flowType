@@ -469,6 +469,11 @@ struct WavePalette {
 }
 
 extension WaveColor {
+    /// Its two colours, for swatches and the indicator's bubbles.
+    var swatchColors: [Color] {
+        [Color(cgColor: palette.primary), Color(cgColor: palette.secondary)]
+    }
+
     var palette: WavePalette {
         switch self {
         case .blue:

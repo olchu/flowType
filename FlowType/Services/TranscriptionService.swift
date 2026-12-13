@@ -112,6 +112,48 @@ final class TranscriptionService {
         return transcript
     }
 
+    /// Recognises `audio` once with `model`, keeping `resident` the one model
+    /// in memory: another Whisper model runs in a pipeline of its own that
+    /// isn't kept, another engine is unloaded afterwards.
+    func transcribeOnce(
+        _ audio: RecordedAudio,
+        language: TranscriptionLanguage,
+        model: TranscriptionModel,
+        keeping resident: TranscriptionModel
+    ) async throws -> String {
+        guard model.engine == .whisperKit || model == resident else {
+            // Unloaded before anything else can start using it.
+            do {
+                let transcript = try await transcribe(audio, language: language, model: model)
+                await unload(model.engine, unlessItIs: resident.engine)
+                return transcript
+            } catch {
+                await unload(model.engine, unlessItIs: resident.engine)
+                throw error
+            }
+        }
+        guard model != resident, model != loadedModel else {
+            return try await transcribe(audio, language: language, model: model)
+        }
+        let pipeline = try await WhisperKit(Self.configuration(for: model, verbose: false, prewarm: false))
+        let results = try await pipeline.transcribe(
+            audioArray: audio.samples(resampledTo: Double(WhisperKit.sampleRate)),
+            decodeOptions: Self.decodingOptions(for: language)
+        )
+        let transcript = Self.text(of: results.flatMap(\.segments))
+        guard !transcript.isEmpty else { throw TranscriptionError.emptyTranscript }
+        return transcript
+    }
+
+    private func unload(_ engine: TranscriptionEngine, unlessItIs resident: TranscriptionEngine) async {
+        guard engine != resident else { return }
+        switch engine {
+        case .parakeet: await parakeet.unload()
+        case .gigaAM: await gigaAM.unload()
+        case .whisperKit: break
+        }
+    }
+
     /// Text for the live preview of a model that doesn't stream: the words
     /// in `audio`, the last few seconds of the recording. When the window
     /// was cut out of a longer recording its first word may be cut in half,
@@ -244,16 +286,7 @@ final class TranscriptionService {
             }
         }
 
-        let config = WhisperKitConfig(
-            model: model.whisperKitIdentifier ?? "",
-            modelRepo: TranscriptionModel.repository,
-            verbose: onProgress != nil,
-            logLevel: .debug,
-            prewarm: shouldPrewarm,
-            load: true,
-            download: true
-        )
-        let pipeline = try await WhisperKit(config)
+        let pipeline = try await WhisperKit(Self.configuration(for: model, verbose: onProgress != nil, prewarm: shouldPrewarm))
 
         self.pipeline = pipeline
         loadedModel = model
@@ -272,6 +305,18 @@ final class TranscriptionService {
         guard loadedModel == model else { return }
         pipeline = nil
         loadedModel = nil
+    }
+
+    nonisolated private static func configuration(for model: TranscriptionModel, verbose: Bool, prewarm: Bool) -> WhisperKitConfig {
+        WhisperKitConfig(
+            model: model.whisperKitIdentifier ?? "",
+            modelRepo: TranscriptionModel.repository,
+            verbose: verbose,
+            logLevel: .debug,
+            prewarm: prewarm,
+            load: true,
+            download: true
+        )
     }
 
     nonisolated private static func decodingOptions(for language: TranscriptionLanguage) -> DecodingOptions {

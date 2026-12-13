@@ -146,6 +146,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         #if DEBUG
+        if LaunchArguments.demoActions {
+            let indicator = FloatingIndicatorController()
+            Self.demoIndicator = indicator
+            let appearance = IndicatorAppearance(style: .aurora, waveColor: .blue, auroraPalette: .nebula)
+            _ = indicator.beginPositioning(appearance: appearance, showsWords: false)
+            let actions: [IndicatorAction] = [.pasteLast, .takeBack, .history, .redo(.gigaAM), .redo(.balanced)]
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                indicator.showActionsForDemo(actions, picked: .redo(.gigaAM))
+                try? await Task.sleep(for: .seconds(3))
+                NSApplication.shared.terminate(nil)
+            }
+            return
+        }
         if let (dictated, edited) = LaunchArguments.checkedCorrection {
             let correction = CorrectionLearner.correction(of: dictated, into: edited)
             print(correction.map { "learns \($0.heard) -> \($0.written)" } ?? "learns nothing")

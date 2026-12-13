@@ -47,6 +47,7 @@ enum LaunchArguments {
     static let indicatorColor = value(after: "--indicator-color")
     static let demoWords = value(after: "--demo-words")
     static let otherAudioReport = value(after: "--listen-other-audio")
+    static let demoActions = has("--demo-actions")
     static let checkedCorrection = values(after: "--check-correction", count: 2).map { (dictated: $0[0], edited: $0[1]) }
     static let demoInterval = value(after: "--demo-interval").flatMap(Int.init) ?? 350
 

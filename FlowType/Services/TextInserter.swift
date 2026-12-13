@@ -27,6 +27,9 @@ final class TextInserter {
 
     private let pasteService = PasteService()
     private var lastInsertion: Insertion?
+    /// Counts the dictations put into fields, to tell which one went in
+    /// last.
+    private(set) var insertionCount = 0
     /// Watches how the user corrects a dictation, to learn the dictionary.
     private let learner = CorrectionLearner()
 
@@ -72,6 +75,7 @@ final class TextInserter {
             return
         }
         lastInsertion = Insertion(text: fitted, processID: application?.processIdentifier, element: focused?.element, time: .now)
+        insertionCount += 1
         // In a field that tells its text.
         if learnsFromCorrections, let focused {
             learner.watch(fitted, at: focused.location, in: focused.element)
@@ -115,6 +119,12 @@ final class TextInserter {
     /// rewrite: it can't be taken back by voice or continued.
     func forgetLastInsertion() {
         lastInsertion = nil
+    }
+
+    /// Whether the last dictation may still be taken back out of the app in
+    /// front: `undo` checks the field itself too.
+    var canUndo: Bool {
+        recentInsertion(in: NSWorkspace.shared.frontmostApplication) != nil
     }
 
     /// Takes the last dictation back out of the app in front. Only in the

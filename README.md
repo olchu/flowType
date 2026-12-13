@@ -36,7 +36,9 @@ For a long dictation, double-press `Fn` and let go: the recording goes on withou
 
 If `Fn` doesn't suit you, *Settings → General* offers the right `⌥`, `⌘` or `⌃` instead. Pressing another key or a mouse button along with one of them counts as a shortcut, so right `⌘` + `C` still copies: a recording you're holding is dropped, and a hands-free one just goes on.
 
-If the text went nowhere, say because the cursor wasn't in a text field, put the cursor where it belongs and press `⌃⌥V`. FlowType pastes the last dictation again, whatever is on the clipboard by then.
+If the text went nowhere, say because the cursor wasn't in a text field, put the cursor where it belongs and press `⌃⌥V`. FlowType pastes the last dictation again, whatever is on the clipboard by then. After a restart that's the last one in the history, if you keep it.
+
+While you dictate, point at the indicator and small bubbles fan out around it. Point at one and let go of the key, and FlowType does what it says instead of pasting what you just said: *Paste last* pastes the last dictation again, *Take back last*, offered right after a dictation, removes it as “отмени” does, *History* opens the history, and a bubble for each other model you have downloaded, *Redo with GigaAM* for one, recognises the last dictation again with that model and puts the new text in place of the old. The last dictation's audio is kept in memory for that, never on disk, until the next one replaces it, so those bubbles show from the second dictation after FlowType starts. Move the pointer well away and the bubbles fold back; the dictation goes on as usual.
 
 To take back what you just dictated, hold `Fn` and say “отмени”, “удали последнее” or “undo that”. It works right after the dictation, in the same field, while the cursor is still after it.
 

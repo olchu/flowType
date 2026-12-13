@@ -41,6 +41,14 @@ final class DictationHistory: ObservableObject {
         save()
     }
 
+    /// Takes out the newest entry with `text`, as when a dictation was
+    /// redone and its text replaced.
+    func removeNewest(withText text: String) {
+        guard let index = entries.firstIndex(where: { $0.text == text }) else { return }
+        entries.remove(at: index)
+        save()
+    }
+
     func remove(_ entry: HistoryEntry) {
         entries.removeAll { $0.id == entry.id }
         save()
